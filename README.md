@@ -1,145 +1,93 @@
-# VaultX - Zero-Knowledge Secure File Sharing Platform
+# VaultX - Zero-Knowledge File Sharing
 
-> **College Hackathon Edition** &middot; Military-Grade Client-Side AES-256-GCM Encryption with Server-Blind Architecture.
+**Live Demo:** https://vaultx-40tj.onrender.com
 
----
+## Project Overview
+VaultX is a web application for sharing files securely through a link. Files are encrypted in the browser using the Web Crypto API, and the decryption key travels in the part of the link after `#`, which browsers do not send to the server.
 
-## 🔐 Overview
+## Problem Statement
+Files shared through common platforms can often be read by the service that stores them. A leaked or forwarded link may also give unintended people access.
 
-**VaultX** is a zero-knowledge file sharing platform engineered with mathematical privacy guarantees. Files are encrypted client-side inside the user's browser memory using the Web Crypto API before transmission. Decryption keys are isolated exclusively within the URL hash fragment (`#<key>`), ensuring that the Flask backend, SQLite database, reverse proxies, and server administrators **never possess the keys or plaintext**.
+## Solution
+- Encrypt the file on the user's device before upload
+- Store the encrypted file on the server
+- Keep the decryption key in the link fragment
+- Add password protection to shared links
 
----
+## Features
+- User sign up and sign in
+- File upload with client-side encryption
+- Shareable download links
+- Password-protected links
+- Dashboard and Upload Studio
 
-## ⚡ Key Features
+## Technology Stack
+| Layer | Technology |
+|---|---|
+| Frontend | HTML, CSS, JavaScript |
+| Encryption | Web Crypto API |
+| Backend | Python, Flask |
+| Database | SQLite |
+| Deployment | Render |
 
-1. **Client-Side AES-256-GCM Encryption**
-   - 256-bit symmetric key generated via CSPRNG (`crypto.getRandomValues`).
-   - 96-bit (12-byte) unique Initialization Vector (IV) generated per upload.
-   - 128-bit GHASH/Polyval authentication tag for tamper resistance.
-
-2. **Smart Security Score & Posture Telemetry**
-   - Computes an authentic 0-100 score based on active verified controls (AES-256-GCM cipher suite, zero-knowledge isolation, strict ephemeral TTL, emergency revocation pipeline, and threat anomaly defense).
-   - Dynamically penalized when suspicious access attempts or attacks are detected.
-
-3. **Emergency Revoke Capability**
-   - Dedicated "Revoke Access" action for each shared file.
-   - Instantly unlinks and purges encrypted ciphertext from server disk and permanently disables the sharing link (returns HTTP 404 Revoked).
-
-4. **Activity Timeline & Cryptographic Audit Trail**
-   - Real-time audit log tracking `UPLOAD`, `VIEW`, `DOWNLOAD`, `REVOKE`, `EXPIRY`, and `FAILED ATTEMPT` events.
-   - Interactive category filters with exact timestamps and relative times.
-
-5. **Live Expiry Countdown Timer**
-   - Real-time ticking digital clock (`Days : Hours : Minutes : Seconds`) on recipient download links.
-   - Live countdown badges on dashboard file cards.
-   - Automatic HTTP 410 self-destruct upon expiration.
-
-6. **Suspicious Activity & Anomaly Alerts**
-   - Genuine backend detection monitoring a 30-minute threat window for repeated failed access attempts (>= 3 attempts), probing of revoked files, and ID enumeration scans.
-   - Direct emergency revocation shortcut right from threat alert cards.
-
-7. **Multi-Stage Animated Upload Studio**
-   - Drag-and-drop zone with visual hover glows and file-type recognition.
-   - Multi-stage animated progress tracking: Key Generation &rarr; Local Encryption &rarr; Packaging &rarr; Vault Upload.
-
-8. **Interactive Decrypted Preview**
-   - In-browser decryption and live preview for images, text/code, markdown, JSON, CSV, audio, video, and PDFs.
-
-9. **Server-Blind Storage Inspector**
-   - Live hex byte snapshot and Shannon entropy calculator (close to 8.0 bits/byte), mathematically proving server storage holds only random ciphertext.
-   - *Note: QR code generation and display has been completely removed from the user interface per security hardening policies. Normal secure sharing links are preserved.*
-
----
-
-## 🛡️ Cryptographic Architecture
-
+## Architecture and Workflow
 ```
-+-----------------------------------------------------------------------------------+
-| SENDER BROWSER                                                                    |
-|  1. Select File                                                                   |
-|  2. Generate 256-bit AES Key + 12-byte IV (WebCrypto CSPRNG)                      |
-|  3. Encrypt Plaintext -> AES-256-GCM Ciphertext + 128-bit Auth Tag                |
-|  4. Generate Share Link: https://vaultx.io/f/<file_id>#<base64_key>               |
-|  5. 1-Click Copy Secure Sharing Link (Key never leaves client)                    |
-+-----------------------------------------------------------------------------------+
-                                        |
-               Transmits ONLY:          |
-               Ciphertext + IV          |  (Decryption Key #<key> is OMITTED
-                                        |   per RFC 3986 URL hash rules)
-                                        v
-+-----------------------------------------------------------------------------------+
-| VAULTX FLASK SERVER & SQLITE DB                                                   |
-|  - Stores uploads/<file_id>.bin (Unreadable Ciphertext Entropy)                   |
-|  - Stores metadata: id, original_filename, mime_type, iv, expires_at               |
-|  - KEY IS NEVER RECEIVED OR STORED (Zero-Knowledge)                               |
-+-----------------------------------------------------------------------------------+
-                                        |
-               Downloads ONLY:          |
-               Ciphertext + IV          |
-                                        v
-+-----------------------------------------------------------------------------------+
-| RECIPIENT BROWSER                                                                 |
-|  1. Reads Key from window.location.hash                                           |
-|  2. Fetches Ciphertext + IV from /api/files/<id>                                  |
-|  3. Decrypts Ciphertext in Browser RAM with AES-256-GCM                           |
-|  4. In-Memory Preview (Images/PDF/Code) or Decrypted File Download                |
-+-----------------------------------------------------------------------------------+
+Sender's browser                Server (Flask)             Receiver's browser
+----------------                --------------             ------------------
+Select file
+Generate key
+Encrypt file     -- upload -->  Store encrypted file
+Create link (key after #)
+                                Send encrypted file  -->   Open link, enter password
+                                                           Read key from link
+                                                           Decrypt and download
 ```
 
----
+## Installation and Setup
+Requirements: Python 3, Git and a modern browser.
 
-## 🚀 Quick Start Guide
-
-### 1. Prerequisites
-- Python 3.10+
-- Modern Web Browser (Chrome, Firefox, Safari, Edge)
-
-### 2. Run Application
 ```bash
-# Navigate to project directory
+git clone <your-repository-url>
 cd VaultX
+python -m venv .venv
+```
 
-# Activate virtual environment
-.venv\Scripts\activate   # Windows
-# or: source .venv/bin/activate  # macOS / Linux
+Activate the virtual environment:
 
-# Install dependencies
+```bash
+# Windows (PowerShell)
+.venv\Scripts\Activate.ps1
+
+# macOS / Linux
+source .venv/bin/activate
+```
+
+Install dependencies:
+
+```bash
 pip install -r requirements.txt
+```
 
-# Start VaultX Server
+## Run Locally
+```bash
 python app.py
 ```
-Open **http://127.0.0.1:5000** in your browser.
+Open http://127.0.0.1:5000 in your browser.
 
----
+## How to Use
+1. Sign up or sign in
+2. Upload a file and set a password
+3. Copy the generated link, including everything after `#`
+4. Share the link and the password with the receiver
+5. The receiver opens the link, enters the password and downloads the file
 
-## 🧪 Running the Automated Test Suite
+## Limitations
+- Anyone who has both the full link and the password can access the file
+- On Render's free plan, the app sleeps when idle, and uploaded files and SQLite data can be lost on restart or redeploy
 
-VaultX includes an extensive automated test suite covering static routes, template rendering, database health, validation errors, link expiry, and full end-to-end AES-256-GCM encryption/decryption:
+## Future Scope
+- Persistent database and file storage
+- Stronger access controls and activity logs
 
-```bash
-python test_suite.py
-```
-
-Expected output:
-```
-Ran 7 tests in 0.513s
-
-OK
-```
-
----
-
-## 📋 Hackathon Demonstration Checklist
-
-- [x] **Drag-and-Drop Upload**: Drop any file into the upload zone on the homepage or `/upload`.
-- [x] **Multi-Stage Progress**: Watch the glowing animated progress bar track local key generation, encryption, and transmission.
-- [x] **Copy Share Link**: Click "Copy Share Link" to experience the instant checkmark feedback and toast notification.
-- [x] **Smart Security Score**: View the authentic 0-100 security score and active controls breakdown on `/dashboard`.
-- [x] **Emergency Revoke**: Click "Revoke Access" on any file card to purge the ciphertext from disk and invalidate the link permanently.
-- [x] **Activity Timeline**: Filter live audit logs (`UPLOAD`, `VIEW`, `DOWNLOAD`, `REVOKE`, `EXPIRED`, `FAILED ATTEMPT`).
-- [x] **Suspicious Activity Alerts**: View real-time warnings for repeated failed attempts and revoked file probing.
-- [x] **Live Countdown Timer**: Open `/f/<file_id>#<key>` and observe the real-time digital countdown clock and remaining lifespan bar.
-- [x] **In-Browser Decrypt & Preview**: Click "View / Preview in Browser" to preview images, code, or documents decrypted purely in volatile RAM.
-- [x] **Dashboard Management**: Visit `/dashboard` to filter files, view live countdown badges, copy links, and inspect real-time audit logs.
-- [x] **Server Blind Inspector**: Visit `/proof` to inspect raw hex bytes and Shannon entropy on disk, proving the server cannot read files.
+## Author
+Prachi Agrawal
