@@ -1,7 +1,7 @@
 /**
  * VaultX - Upload Module
- * Client-side AES-256-GCM file encryption, multi-stage animated progress,
- * zero-knowledge QR code generation, and live expiry countdown.
+ * Client-side AES-256-GCM file encryption, PBKDF2 password key wrapping,
+ * One-Time Download control, multi-stage progress, and live expiry countdown.
  */
 
 document.addEventListener("DOMContentLoaded", function () {
@@ -15,6 +15,14 @@ document.addEventListener("DOMContentLoaded", function () {
     const fileIconEl = document.getElementById("fileIcon");
     const removeFileBtn = document.getElementById("removeFileBtn");
 
+    // Security controls
+    const oneTimeToggle = document.getElementById("oneTimeToggle");
+    const passwordToggle = document.getElementById("passwordToggle");
+    const passwordConfigBox = document.getElementById("passwordConfigBox");
+    const sharePasswordInput = document.getElementById("sharePasswordInput");
+    const toggleSharePasswordBtn = document.getElementById("toggleSharePasswordBtn");
+    const passwordStrengthHint = document.getElementById("passwordStrengthHint");
+
     const statusBox = document.getElementById("status");
     const progressContainer = document.getElementById("uploadProgressBar");
     const progressFill = document.getElementById("uploadProgressFill");
@@ -22,6 +30,7 @@ document.addEventListener("DOMContentLoaded", function () {
     const progressStage = document.getElementById("uploadProgressStage");
 
     const resultBox = document.getElementById("resultBox");
+    const resultSecurityBadges = document.getElementById("resultSecurityBadges");
     const shareLinkInput = document.getElementById("shareLinkInput");
     const copyLinkBtn = document.getElementById("copyLinkBtn");
     const openLinkBtn = document.getElementById("openLinkBtn");
@@ -71,6 +80,55 @@ document.addEventListener("DOMContentLoaded", function () {
         if (progressPercent) progressPercent.textContent = Math.round(clamped) + "%";
         if (progressStage && stageText) progressStage.textContent = stageText;
         if (stageText) setStatus(stageText, "info");
+    }
+
+    function updatePasswordStrength(pw) {
+        if (!passwordStrengthHint) return;
+        if (!pw) {
+            passwordStrengthHint.textContent = "Enter at least 4 characters. PBKDF2-HMAC-SHA256 (150,000 iterations) wraps your AES key locally.";
+            passwordStrengthHint.className = "password-hint text-muted";
+            return;
+        }
+        let score = 0;
+        if (pw.length >= 8) score++;
+        if (pw.length >= 12) score++;
+        if (/[A-Z]/.test(pw) && /[a-z]/.test(pw)) score++;
+        if (/\d/.test(pw)) score++;
+        if (/[^A-Za-z0-9]/.test(pw)) score++;
+
+        if (pw.length < 4) {
+            passwordStrengthHint.textContent = "Too short (minimum 4 characters required).";
+            passwordStrengthHint.className = "password-hint text-danger";
+        } else if (score <= 2) {
+            passwordStrengthHint.textContent = "Moderate password — adding numbers or symbols improves resistance.";
+            passwordStrengthHint.className = "password-hint text-amber";
+        } else {
+            passwordStrengthHint.textContent = "Strong password — PBKDF2-SHA256 key wrapping ready.";
+            passwordStrengthHint.className = "password-hint text-safe";
+        }
+    }
+
+    if (passwordToggle && passwordConfigBox) {
+        passwordToggle.addEventListener("change", function () {
+            passwordConfigBox.style.display = passwordToggle.checked ? "block" : "none";
+            if (passwordToggle.checked && sharePasswordInput) {
+                sharePasswordInput.focus();
+            }
+        });
+    }
+
+    if (sharePasswordInput) {
+        sharePasswordInput.addEventListener("input", function () {
+            updatePasswordStrength(sharePasswordInput.value);
+        });
+    }
+
+    if (toggleSharePasswordBtn && sharePasswordInput) {
+        toggleSharePasswordBtn.addEventListener("click", function () {
+            const isHidden = sharePasswordInput.type === "password";
+            sharePasswordInput.type = isHidden ? "text" : "password";
+            toggleSharePasswordBtn.textContent = isHidden ? "🙈" : "👁️";
+        });
     }
 
     function handleFile(file) {
@@ -125,14 +183,12 @@ document.addEventListener("DOMContentLoaded", function () {
         });
     }
 
-    // File Input change
     fileInput.addEventListener("change", function (e) {
         if (e.target.files && e.target.files[0]) {
             handleFile(e.target.files[0]);
         }
     });
 
-    // Drag and Drop
     if (dropZone) {
         ["dragenter", "dragover"].forEach(eventName => {
             dropZone.addEventListener(eventName, function (e) {
@@ -157,7 +213,6 @@ document.addEventListener("DOMContentLoaded", function () {
         });
     }
 
-    // Expiry options
     function getSelectedExpiry() {
         const checkedRadio = document.querySelector('input[name="expiryOption"]:checked');
         if (checkedRadio) return checkedRadio.value;
@@ -166,7 +221,6 @@ document.addEventListener("DOMContentLoaded", function () {
         return "1d";
     }
 
-    // Live Expiry Countdown for Result Card
     function startResultCountdown(expiresAtUnix) {
         if (resultCountdownInterval) {
             clearInterval(resultCountdownInterval);
@@ -204,11 +258,20 @@ document.addEventListener("DOMContentLoaded", function () {
         resultCountdownInterval = setInterval(updateCountdown, 1000);
     }
 
-    // Upload & Encrypt Action
     if (uploadBtn) {
         uploadBtn.addEventListener("click", async function () {
             if (!selectedFile) {
                 setStatus("Please select a file to encrypt and upload.", "error");
+                return;
+            }
+
+            const isOneTime = Boolean(oneTimeToggle && oneTimeToggle.checked);
+            const isPasswordProtected = Boolean(passwordToggle && passwordToggle.checked);
+            const passwordValue = sharePasswordInput ? sharePasswordInput.value : "";
+
+            if (isPasswordProtected && (!passwordValue || passwordValue.length < 4)) {
+                setStatus("Please enter a password of at least 4 characters to protect this link.", "error");
+                if (sharePasswordInput) sharePasswordInput.focus();
                 return;
             }
 
@@ -220,13 +283,29 @@ document.addEventListener("DOMContentLoaded", function () {
                     throw new Error("VaultX encryption engine is not loaded.");
                 }
 
-                // Stage 1: AES-256 Key generation & Local Encryption
-                await new Promise(r => setTimeout(r, 120)); // Brief visual pacing for hackathon presentation
-                setProgress(40, "Encrypting file in browser memory with AES-256-GCM...");
+                await new Promise(r => setTimeout(r, 100));
+                setProgress(38, "Encrypting file in browser memory with AES-256-GCM...");
                 const result = await window.VaultXEncryption.encryptFile(selectedFile);
 
-                // Stage 2: Payload packaging
-                setProgress(65, "Attaching 12-byte IV & 128-bit integrity tag...");
+                let shareFragment = result.key;
+                let kdfSalt = null;
+                let kdfIterations = 150000;
+                let authProof = null;
+
+                if (isPasswordProtected) {
+                    setProgress(55, "Deriving PBKDF2-SHA256 key & wrapping AES key locally...");
+                    kdfSalt = window.VaultXEncryption.generateSalt(16);
+                    const wrapped = await window.VaultXEncryption.wrapAesKeyWithPassword(
+                        result.key,
+                        passwordValue,
+                        kdfSalt,
+                        kdfIterations
+                    );
+                    shareFragment = wrapped.wrappedFragment;
+                    authProof = wrapped.authProof;
+                }
+
+                setProgress(70, "Attaching 12-byte IV & 128-bit integrity tag...");
                 const encryptedBlob = new Blob(
                     [result.encryptedData],
                     { type: "application/octet-stream" }
@@ -239,51 +318,75 @@ document.addEventListener("DOMContentLoaded", function () {
                 formData.append("original_filename", selectedFile.name);
                 formData.append("mime_type", selectedFile.type || "application/octet-stream");
                 formData.append("expiry", expiry);
+                formData.append("one_time_download", isOneTime ? "true" : "false");
+                formData.append("password_protected", isPasswordProtected ? "true" : "false");
 
-                // Stage 3: Send to server (server-blind)
-                setProgress(85, "Transmitting ciphertext to zero-knowledge vault...");
+                if (isPasswordProtected) {
+                    formData.append("kdf_salt", kdfSalt);
+                    formData.append("kdf_iterations", String(kdfIterations));
+                    formData.append("auth_proof", authProof);
+                }
 
+                setProgress(88, "Transmitting ciphertext to zero-knowledge vault...");
+
+                const csrfToken = document.querySelector('meta[name="csrf-token"]')?.getAttribute("content") || "";
                 const response = await fetch("/api/upload", {
                     method: "POST",
+                    headers: { "X-CSRF-Token": csrfToken },
                     body: formData
                 });
 
                 const data = await response.json();
 
+                if (response.status === 401) {
+                    setProgress(-1);
+                    setStatus("Please sign in to your sender account before encrypting and uploading.", "error");
+                    if (window.VaultXSharing) {
+                        window.VaultXSharing.showToast("Sign in required to upload files", "warning");
+                    }
+                    setTimeout(() => { window.location.href = "/login?next=/upload"; }, 900);
+                    return;
+                }
+
                 if (!response.ok) {
                     throw new Error(data.error || "Upload failed with status " + response.status);
                 }
 
-                // Stage 4: Success
                 setProgress(100, "Local encryption & server-blind upload complete!");
 
-                // Construct share link with key in hash fragment (RFC 3986 client-side)
-                const shareLink = window.location.origin + "/f/" + encodeURIComponent(data.id) + "#" + result.key;
+                const shareLink = window.location.origin + "/f/" + encodeURIComponent(data.id) + "#" + shareFragment;
 
-                // Cache in localStorage for user's dashboard view
                 try {
-                    const localUploads = JSON.parse(localStorage.getItem("vaultx_user_files") || "[]");
+                    const userId = document.querySelector('meta[name="vaultx-user-id"]')?.getAttribute("content") || "anon";
+                    const storageKey = `vaultx_user_files_${userId}`;
+                    const localUploads = JSON.parse(localStorage.getItem(storageKey) || "[]");
                     localUploads.unshift({
                         id: data.id,
                         name: selectedFile.name,
-                        key: result.key,
+                        key: shareFragment,
                         shareLink: shareLink,
                         size: selectedFile.size,
+                        oneTime: isOneTime,
+                        passwordProtected: isPasswordProtected,
                         uploadedAt: Date.now(),
                         expiresAt: data.expires_at
                     });
-                    localStorage.setItem("vaultx_user_files", JSON.stringify(localUploads.slice(0, 50)));
-                } catch (e) {
-                    // Ignore quota errors
-                }
+                    localStorage.setItem(storageKey, JSON.stringify(localUploads.slice(0, 50)));
+                } catch (e) {}
 
-                // Display Result Card
                 if (resultBox) {
                     resultBox.style.display = "block";
                     if (shareLinkInput) shareLinkInput.value = shareLink;
                     if (openLinkBtn) openLinkBtn.href = shareLink;
 
-                    // Start live expiry timer
+                    if (resultSecurityBadges) {
+                        const badges = [];
+                        badges.push(`<span class="crypto-chip">AES-256-GCM</span>`);
+                        if (isOneTime) badges.push(`<span class="badge badge-onetime">⚡ One-Time Download</span>`);
+                        if (isPasswordProtected) badges.push(`<span class="badge badge-password">🔑 Password Protected (PBKDF2)</span>`);
+                        resultSecurityBadges.innerHTML = badges.join(" ");
+                    }
+
                     if (data.expires_at) {
                         startResultCountdown(data.expires_at);
                     }
@@ -293,6 +396,7 @@ document.addEventListener("DOMContentLoaded", function () {
 
                 if (fileInfo) fileInfo.style.display = "none";
                 uploadBtn.style.display = "none";
+                if (sharePasswordInput) sharePasswordInput.value = "";
                 setStatus("Complete! Share your link. The server stores ciphertext only.", "success");
 
                 if (window.VaultXSharing) {
@@ -311,7 +415,6 @@ document.addEventListener("DOMContentLoaded", function () {
         });
     }
 
-    // Copy Button with Animated Feedback & Toast
     if (copyLinkBtn) {
         copyLinkBtn.addEventListener("click", async function () {
             if (!shareLinkInput || !shareLinkInput.value) return;
@@ -352,10 +455,14 @@ document.addEventListener("DOMContentLoaded", function () {
         });
     }
 
-    // Reset Button
     if (resetUploadBtn) {
         resetUploadBtn.addEventListener("click", function () {
             clearSelectedFile();
+            if (oneTimeToggle) oneTimeToggle.checked = false;
+            if (passwordToggle) passwordToggle.checked = false;
+            if (passwordConfigBox) passwordConfigBox.style.display = "none";
+            if (sharePasswordInput) sharePasswordInput.value = "";
+            updatePasswordStrength("");
             if (resultBox) resultBox.style.display = "none";
             if (resultCountdownInterval) {
                 clearInterval(resultCountdownInterval);

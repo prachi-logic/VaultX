@@ -14,16 +14,28 @@
                     <span class="health-status-dot online"></span>
                     <span>Checking Vault Engine...</span>
                 </div>
+                <div class="health-badge storage-pill" title="Active ciphertext bytes on disk">
+                    <span>💾 Storage: <strong id="stat-total-size">0 KB</strong></span>
+                </div>
             </div>
             <h1 class="page-title">Vault Security Dashboard</h1>
             <p class="page-subtitle text-muted">
-                Monitor zero-knowledge cryptographic integrity, live link countdowns, emergency revocation, and real-time threat detection.
+                Monitor zero-knowledge cryptographic integrity, one-time downloads, PBKDF2 password gates, live notifications, and real-time threat detection.
             </p>
         </div>
         <div class="dashboard-top-actions">
+            <!-- Notification Bell Trigger -->
+            <div class="notif-bell-wrap">
+                <button type="button" class="notif-bell-btn" id="notifBellBtn" title="Open Live Security Notifications" aria-expanded="false">
+                    <span class="bell-icon">🔔</span>
+                    <span class="bell-label">Alerts</span>
+                    <span class="notif-unread-badge" id="notifUnreadBadge" style="display: none;">0</span>
+                </button>
+            </div>
+
             <button type="button" class="secondary-btn" id="refreshDashboardBtn" title="Refresh vault data">
                 <span>🔄</span>
-                <span>Refresh Data</span>
+                <span>Refresh</span>
             </button>
             <a href="{{ url_for('upload_page') }}" class="primary-btn">
                 <span>+ Upload New File</span>
@@ -31,11 +43,40 @@
         </div>
     </div>
 
-    <!-- Stats Counter Grid -->
-    <div class="stats-grid">
+    <!-- Live Notification Panel (Collapsible Drawer) -->
+    <section class="notif-panel" id="notifPanel" style="display: none;" aria-label="Live Security Notifications">
+        <div class="notif-panel-header">
+            <div class="notif-panel-title-wrap">
+                <h3>🔔 Live Security Notifications</h3>
+                <span class="section-badge badge-cyan" id="notifPanelCountBadge">0 Unread</span>
+                <span class="live-poll-chip" title="Automatic polling every 4 seconds while dashboard is open">
+                    <span class="pulse-dot-cyan"></span>
+                    Live Polling
+                </span>
+            </div>
+            <div class="notif-panel-actions">
+                <button type="button" class="btn-ghost-sm" id="enableBrowserAlertsBtn" title="Request browser notification permission (delivered while dashboard is open)">
+                    🖥️ Enable Browser Alerts
+                </button>
+                <button type="button" class="btn-ghost-sm" id="markAllReadBtn">
+                    ✓ Mark All as Read
+                </button>
+                <button type="button" class="modal-close-btn" id="closeNotifPanelBtn" aria-label="Close Notifications">&times;</button>
+            </div>
+        </div>
+        <p class="notif-browser-note text-muted" id="browserNotifStatusNote">
+            Real-time notifications update automatically while this dashboard is open. Browser desktop alerts require permission and an open tab.
+        </p>
+        <div id="notifList" class="notif-list">
+            <div class="empty-state"><p class="text-muted">No notifications yet.</p></div>
+        </div>
+    </section>
+
+    <!-- 6-Card Cybersecurity KPI Grid -->
+    <div class="stats-grid stats-grid-6">
         <div class="stat-card">
             <div class="stat-card-top">
-                <span class="stat-label">Total Files Sealed</span>
+                <span class="stat-label">Total Files Shared</span>
                 <div class="stat-icon stat-icon-purple">📁</div>
             </div>
             <div class="stat-card-bottom">
@@ -46,34 +87,56 @@
 
         <div class="stat-card">
             <div class="stat-card-top">
-                <span class="stat-label">Active Secure Links</span>
-                <div class="stat-icon stat-icon-green">⚡</div>
-            </div>
-            <div class="stat-card-bottom">
-                <strong id="stat-active-files" class="stat-value">0</strong>
-                <span class="stat-trend text-safe">Unexpired</span>
-            </div>
-        </div>
-
-        <div class="stat-card">
-            <div class="stat-card-top">
-                <span class="stat-label">Total Decryptions</span>
+                <span class="stat-label">Successful Downloads</span>
                 <div class="stat-icon stat-icon-cyan">⬇️</div>
             </div>
             <div class="stat-card-bottom">
                 <strong id="stat-total-downloads" class="stat-value">0</strong>
-                <span class="stat-trend text-cyan">Verified Downloads</span>
+                <span class="stat-trend text-cyan">Confirmed Decrypts</span>
             </div>
         </div>
 
         <div class="stat-card">
             <div class="stat-card-top">
-                <span class="stat-label">Vault Storage Used</span>
-                <div class="stat-icon stat-icon-blue">💾</div>
+                <span class="stat-label">Active Links</span>
+                <div class="stat-icon stat-icon-green">⚡</div>
             </div>
             <div class="stat-card-bottom">
-                <strong id="stat-total-size" class="stat-value">0 KB</strong>
-                <span class="stat-trend text-muted">Raw Ciphertext</span>
+                <strong id="stat-active-files" class="stat-value">0</strong>
+                <span class="stat-trend text-safe">Live &amp; Valid</span>
+            </div>
+        </div>
+
+        <div class="stat-card">
+            <div class="stat-card-top">
+                <span class="stat-label">Revoked Links</span>
+                <div class="stat-icon stat-icon-danger">🚫</div>
+            </div>
+            <div class="stat-card-bottom">
+                <strong id="stat-revoked-links" class="stat-value">0</strong>
+                <span class="stat-trend text-danger">Purged</span>
+            </div>
+        </div>
+
+        <div class="stat-card">
+            <div class="stat-card-top">
+                <span class="stat-label">Expired Links</span>
+                <div class="stat-icon stat-icon-amber">⏳</div>
+            </div>
+            <div class="stat-card-bottom">
+                <strong id="stat-expired-links" class="stat-value">0</strong>
+                <span class="stat-trend text-amber">TTL Elapsed</span>
+            </div>
+        </div>
+
+        <div class="stat-card stat-card-clickable" id="unreadNotifStatCard" title="Click to open notification panel">
+            <div class="stat-card-top">
+                <span class="stat-label">Unread Notifications</span>
+                <div class="stat-icon stat-icon-blue">🔔</div>
+            </div>
+            <div class="stat-card-bottom">
+                <strong id="stat-unread-notifications" class="stat-value">0</strong>
+                <span class="stat-trend text-cyan">Live Events</span>
             </div>
         </div>
     </div>
@@ -156,7 +219,9 @@
         <div class="filter-pills-wrap">
             <button type="button" class="filter-pill active" data-filter="all">All Files</button>
             <button type="button" class="filter-pill" data-filter="active">Active Only</button>
+            <button type="button" class="filter-pill" data-filter="downloaded">Downloaded</button>
             <button type="button" class="filter-pill" data-filter="expired">Expired</button>
+            <button type="button" class="filter-pill" data-filter="revoked">Revoked</button>
         </div>
     </div>
 
@@ -185,7 +250,7 @@
                     <span class="section-badge badge-active">Live Audit Trail</span>
                 </div>
             </div>
-            <p class="section-hint text-muted">Cryptographic audit log of file upload, view, download, revoke, and expiry events.</p>
+            <p class="section-hint text-muted">Cryptographic audit log of file upload, view, download, password, revoke, and expiry events.</p>
 
             <!-- Timeline Filter Pills -->
             <div class="timeline-filter-bar">

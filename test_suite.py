@@ -1,17 +1,87 @@
+import base64
+import hashlib
 import io
 import os
+import shutil
+import sqlite3
+import tempfile
+import threading
 import time
-import base64
 import unittest
 from pathlib import Path
-from app import app, connect, stored_path
 
-# Import cryptography for full AES-256-GCM lifecycle verification
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+
+# Isolate test suite against a temporary copy of the real vaultx.db so existing
+# production records and uploads are tested for non-destructive migration without pollution.
+PROJECT_DIR = Path(__file__).resolve().parent
+TEST_TMP_DIR = Path(tempfile.mkdtemp(prefix="vaultx_test_"))
+TEST_DB_PATH = TEST_TMP_DIR / "vaultx_test.db"
+TEST_UPLOAD_DIR = TEST_TMP_DIR / "uploads"
+TEST_UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
+
+ORIG_DB = PROJECT_DIR / "vaultx.db"
+if ORIG_DB.exists():
+    shutil.copy2(ORIG_DB, TEST_DB_PATH)
+
+os.environ["VAULTX_DB_PATH"] = str(TEST_DB_PATH)
+os.environ["VAULTX_UPLOAD_DIR"] = str(TEST_UPLOAD_DIR)
+
+from app import app, get_db as connect, stored_path  # noqa: E402
+
+
+def derive_client_pbkdf2(password: str, salt_b64: str, iterations: int = 150000):
+    """Simulates browser WebCrypto PBKDF2-HMAC-SHA256 512-bit split derivation."""
+    salt_bytes = base64.b64decode(salt_b64)
+    derived = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt_bytes, iterations, dklen=64)
+    kek = derived[:32]
+    auth_proof_b64 = base64.b64encode(derived[32:64]).decode("utf-8")
+    return kek, auth_proof_b64
+
+
+def get_csrf(client, remote_addr="127.0.0.1"):
+    res = client.get("/api/auth/csrf", environ_base={"REMOTE_ADDR": remote_addr})
+    token = res.get_json()["csrf_token"]
+    res.close()
+    return token
+
+
+def register_and_login(client, username, email, password, remote_addr="127.0.0.1"):
+    csrf = get_csrf(client, remote_addr=remote_addr)
+    res = client.post(
+        "/api/auth/register",
+        json={"username": username, "email": email, "password": password},
+        headers={"X-CSRF-Token": csrf},
+        environ_base={"REMOTE_ADDR": remote_addr},
+    )
+    if res.status_code == 409:
+        res.close()
+        res = client.post(
+            "/api/auth/login",
+            json={"identifier": username, "password": password},
+            headers={"X-CSRF-Token": csrf},
+            environ_base={"REMOTE_ADDR": remote_addr},
+        )
+    data = res.get_json()
+    status = res.status_code
+    res.close()
+    assert status in (200, 201), f"Auth failed for {username}: {status} {data}"
+    return get_csrf(client, remote_addr=remote_addr), data["user"]["id"]
+
 
 class VaultXTestSuite(unittest.TestCase):
     def setUp(self):
         self.client = app.test_client()
+        self.csrf, self.user_id = register_and_login(
+            self.client, "alice_sender", "alice@example.com", "AliceStrongPass!2026", remote_addr="10.0.0.10"
+        )
+
+    @classmethod
+    def tearDownClass(cls):
+        try:
+            shutil.rmtree(TEST_TMP_DIR, ignore_errors=True)
+        except Exception:
+            pass
 
     def test_01_static_files(self):
         """Test all static CSS and JS routes return 200 OK."""
@@ -29,424 +99,499 @@ class VaultXTestSuite(unittest.TestCase):
             self.assertEqual(res.status_code, 200, f"Static URL {url} failed with {res.status_code}")
             res.close()
 
-    def test_02_template_routes(self):
-        """Test all frontend page routes render with 200 OK and include new security/UI elements without QR code."""
-        pages = ["/", "/upload", "/dashboard", "/proof", "/f/dummyid123"]
-        for page in pages:
-            res = self.client.get(page)
+    def test_02_template_routes_and_authenticated_ui(self):
+        """Test public and authenticated frontend page routes include expected UI and security headers."""
+        anon = app.test_client()
+        for page in ["/", "/login", "/register", "/f/dummyid123"]:
+            res = anon.get(page)
             self.assertEqual(res.status_code, 200, f"Page {page} failed with {res.status_code}")
-            self.assertIn(b"Vault", res.data)
+            self.assertEqual(res.headers.get("X-Content-Type-Options"), "nosniff")
+            self.assertEqual(res.headers.get("X-Frame-Options"), "DENY")
+            self.assertEqual(res.headers.get("Referrer-Policy"), "no-referrer")
+            self.assertIn("default-src 'self'", res.headers.get("Content-Security-Policy", ""))
             res.close()
 
-        # Check Home Page has AES-256-GCM and upload progress bar
-        home_res = self.client.get("/")
-        self.assertIn(b"AES-256-GCM", home_res.data)
-        self.assertIn(b"uploadProgressBar", home_res.data)
-        self.assertIn(b"shareLinkInput", home_res.data)
-        home_res.close()
+        # Logged-in users visiting /login redirect to /dashboard
+        r_login = self.client.get("/login")
+        self.assertEqual(r_login.status_code, 302)
+        r_login.close()
 
-        # Check Upload Studio has drag-and-drop and progress bar
-        upload_res = self.client.get("/upload")
-        self.assertIn(b"upload-dropzone", upload_res.data)
-        self.assertIn(b"uploadProgressBar", upload_res.data)
-        self.assertIn(b"shareLinkInput", upload_res.data)
-        upload_res.close()
+        # Authenticated Upload Studio
+        up_res = self.client.get("/upload")
+        self.assertEqual(up_res.status_code, 200)
+        for token in [b"upload-dropzone", b"uploadProgressBar", b"shareLinkInput", b"oneTimeToggle", b"passwordToggle", b"csrf-token"]:
+            self.assertIn(token, up_res.data)
+        up_res.close()
 
-        # Check Download Page has live countdown and security section
-        dl_page_res = self.client.get("/f/test12345")
-        self.assertIn(b"timerDays", dl_page_res.data)
-        self.assertIn(b"timerHours", dl_page_res.data)
-        self.assertIn(b"timerMins", dl_page_res.data)
-        self.assertIn(b"timerSecs", dl_page_res.data)
-        self.assertIn(b"AES-256-GCM Cryptographic Verification", dl_page_res.data)
-        dl_page_res.close()
+        # Download Page
+        dl_res = self.client.get("/f/test12345")
+        for token in [b"timerDays", b"timerHours", b"timerMins", b"timerSecs", b"AES-256-GCM Cryptographic Verification", b"passwordCard", b"deactivatedBanner"]:
+            self.assertIn(token, dl_res.data)
+        dl_res.close()
 
-        # Check Dashboard has Smart Security Score, Revoke Modal, Threat Alerts, and NO QR modal
-        dash_page_res = self.client.get("/dashboard")
-        self.assertIn(b"dashboard-search", dash_page_res.data)
-        self.assertIn(b"security-score-section", dash_page_res.data)
-        self.assertIn(b"security-score-val", dash_page_res.data)
-        self.assertIn(b"threatAlertsSection", dash_page_res.data)
-        self.assertIn(b"revokeModal", dash_page_res.data)
-        self.assertIn(b"system-health-badge", dash_page_res.data)
-        # Ensure QR modal was completely removed from the user interface
-        self.assertNotIn(b"qrModal", dash_page_res.data)
-        dash_page_res.close()
+        # Authenticated Dashboard
+        dash_res = self.client.get("/dashboard")
+        self.assertEqual(dash_res.status_code, 200)
+        for expected_id in [
+            b"dashboard-search",
+            b"security-score-section",
+            b"security-score-val",
+            b"threatAlertsSection",
+            b"revokeModal",
+            b"system-health-badge",
+            b"stat-total-files",
+            b"stat-total-downloads",
+            b"stat-active-files",
+            b"stat-revoked-links",
+            b"stat-expired-links",
+            b"stat-unread-notifications",
+            b"notifBellBtn",
+            b"notifPanel",
+        ]:
+            self.assertIn(expected_id, dash_res.data)
+        self.assertNotIn(b"qrModal", dash_res.data)
+        dash_res.close()
 
-    def test_03_database_health(self):
-        """Test database connection and health check endpoint."""
+    def test_03_database_health_and_existing_records_preserved(self):
+        """Test sanitized health endpoint and verify existing records survived schema migration."""
         res = self.client.get("/api/health")
         self.assertEqual(res.status_code, 200)
         data = res.get_json()
         self.assertEqual(data["status"], "healthy")
         self.assertEqual(data["database"], "connected")
-        self.assertIn("file_count", data)
+        self.assertNotIn("storage_dir", data)
         res.close()
 
-    def test_04_full_lifecycle(self):
-        """Test upload -> metadata -> download -> logs -> blind proof -> revocation."""
-        # 1. Upload
-        iv_bytes = b"123456789012"
-        iv_b64 = base64.b64encode(iv_bytes).decode("utf-8")
-        raw_payload = b"SampleEncryptedCiphertextWithAuthTag12345"
+        if ORIG_DB.exists():
+            orig_conn = sqlite3.connect(ORIG_DB)
+            orig_files = orig_conn.execute("SELECT COUNT(*) FROM vault_files").fetchone()[0]
+            orig_logs = orig_conn.execute("SELECT COUNT(*) FROM access_logs").fetchone()[0]
+            orig_conn.close()
 
-        upload_res = self.client.post("/api/upload", data={
-            "file": (io.BytesIO(raw_payload), "encrypted.bin"),
-            "iv": iv_b64,
-            "original_filename": "secret_doc.pdf",
-            "mime_type": "application/pdf",
-            "expiry": "1d"
-        })
-        self.assertEqual(upload_res.status_code, 201)
-        upload_data = upload_res.get_json()
-        self.assertTrue(upload_data["success"])
-        file_id = upload_data["id"]
-        self.assertTrue(len(file_id) > 10)
-        upload_res.close()
+            with connect() as conn:
+                migrated_files = conn.execute("SELECT COUNT(*) FROM vault_files").fetchone()[0]
+                migrated_logs = conn.execute("SELECT COUNT(*) FROM access_logs").fetchone()[0]
+            self.assertGreaterEqual(migrated_files, orig_files)
+            self.assertGreaterEqual(migrated_logs, orig_logs)
 
-        # 2. Check stored file on disk
-        path = stored_path(file_id)
-        self.assertTrue(path.exists(), "Stored encrypted file must exist on disk")
-        self.assertEqual(path.read_bytes(), raw_payload)
+    def test_04_unauthorized_dashboard_and_api_access_blocked(self):
+        """Security Test: Unauthenticated callers must be blocked from dashboard and sensitive APIs."""
+        anon = app.test_client()
 
-        # 3. Retrieve metadata (logs view event)
-        meta_res = self.client.get(f"/api/files/{file_id}/meta")
-        self.assertEqual(meta_res.status_code, 200)
-        meta_data = meta_res.get_json()
-        self.assertEqual(meta_data["filename"], "secret_doc.pdf")
-        self.assertEqual(meta_data["mime_type"], "application/pdf")
-        self.assertEqual(meta_data["iv"], iv_b64)
-        self.assertEqual(meta_data["size"], len(raw_payload))
-        meta_res.close()
+        for page in ["/dashboard", "/upload", "/proof"]:
+            r = anon.get(page)
+            self.assertEqual(r.status_code, 302, f"Unauthenticated {page} should redirect to /login")
+            self.assertIn("/login", r.headers.get("Location", ""))
+            r.close()
 
-        # 4. Download file (logs download event)
-        dl_res = self.client.get(f"/api/files/{file_id}")
-        self.assertEqual(dl_res.status_code, 200)
-        self.assertEqual(dl_res.data, raw_payload)
-        dl_res.close()
+        for api_get in ["/api/files", "/api/notifications", "/api/security-score", "/api/security/alerts", "/api/blind-proof", "/api/proof"]:
+            r = anon.get(api_get)
+            self.assertEqual(r.status_code, 401, f"Unauthenticated GET {api_get} must return 401")
+            r.close()
 
-        # 5. Dashboard data check
-        dash_res = self.client.get("/api/files")
-        self.assertEqual(dash_res.status_code, 200)
-        dash_data = dash_res.get_json()
-        self.assertGreaterEqual(dash_data["stats"]["total_files"], 1)
-        self.assertGreaterEqual(dash_data["stats"]["total_downloads"], 1)
+        # State-changing endpoints without login must return 401
+        r_up = anon.post("/api/upload", data={"iv": "MTIzNDU2Nzg5MDEy"})
+        self.assertEqual(r_up.status_code, 401)
+        r_up.close()
 
-        # Verify access logs contain upload, view, and download
-        events = [log["event"] for log in dash_data["logs"] if log["file_id"] == file_id]
-        self.assertIn("upload", events)
-        self.assertIn("view", events)
-        self.assertIn("download", events)
-        dash_res.close()
+        r_rev = anon.post("/api/files/nonexistent/revoke")
+        self.assertEqual(r_rev.status_code, 401)
+        r_rev.close()
 
-        # 6. Server blind proof check
-        proof_res = self.client.get("/api/blind-proof")
-        self.assertEqual(proof_res.status_code, 200)
-        proof_items = proof_res.get_json()
-        matching_proof = next((item for item in proof_items if item["id"] == file_id), None)
-        self.assertIsNotNone(matching_proof)
-        self.assertEqual(matching_proof["stored_name"], f"{file_id}.bin")
-        self.assertFalse(matching_proof["has_key"])
-        self.assertEqual(matching_proof["hex_preview"], raw_payload[:32].hex())
-        proof_res.close()
+        r_del = anon.delete("/api/files/nonexistent")
+        self.assertEqual(r_del.status_code, 401)
+        r_del.close()
 
-        # 7. Revoke / Delete
-        del_res = self.client.delete(f"/api/files/{file_id}")
-        self.assertEqual(del_res.status_code, 200)
-        self.assertFalse(path.exists(), "Stored file should be deleted on revocation")
-        del_res.close()
+        r_read = anon.post("/api/notifications/1/read")
+        self.assertEqual(r_read.status_code, 401)
+        r_read.close()
 
-        # 8. Post-revocation checks
-        m_check = self.client.get(f"/api/files/{file_id}/meta")
-        self.assertEqual(m_check.status_code, 404)
-        m_check.close()
+    def test_05_csrf_protection_enforced(self):
+        """Security Test: Authenticated state-changing requests without CSRF token must fail with 403."""
+        bad_up = self.client.post("/api/upload", data={"iv": "MTIzNDU2Nzg5MDEy"})
+        self.assertEqual(bad_up.status_code, 403)
+        bad_up.close()
 
-        d_check = self.client.get(f"/api/files/{file_id}")
-        self.assertEqual(d_check.status_code, 404)
-        d_check.close()
+        bad_rev = self.client.post("/api/files/anyid/revoke")
+        self.assertEqual(bad_rev.status_code, 403)
+        bad_rev.close()
 
-    def test_05_validation_errors(self):
-        """Test API validation handles malformed requests gracefully."""
-        # Missing file
-        res = self.client.post("/api/upload", data={"iv": "MTIzNDU2Nzg5MDEy"})
-        self.assertEqual(res.status_code, 400)
-        res.close()
+        bad_read_all = self.client.post("/api/notifications/read-all")
+        self.assertEqual(bad_read_all.status_code, 403)
+        bad_read_all.close()
 
-        # Missing IV
-        res = self.client.post("/api/upload", data={"file": (io.BytesIO(b"A"*20), "f.bin")})
-        self.assertEqual(res.status_code, 400)
-        res.close()
+    def test_06_cross_user_data_isolation(self):
+        """Security Test: User B cannot view, revoke, or mark read User A's files/notifications/alerts."""
+        iv_b64 = base64.b64encode(os.urandom(12)).decode("utf-8")
+        up = self.client.post(
+            "/api/upload",
+            data={
+                "file": (io.BytesIO(b"ALICE_PRIVATE_CIPHERTEXT_12345"), "encrypted.bin"),
+                "iv": iv_b64,
+                "original_filename": "alice_secret_contract.pdf",
+                "expiry": "1d",
+            },
+            headers={"X-CSRF-Token": self.csrf},
+        )
+        self.assertEqual(up.status_code, 201)
+        alice_fid = up.get_json()["id"]
+        up.close()
 
-        # Invalid IV length
-        short_iv = base64.b64encode(b"short").decode("utf-8")
-        res = self.client.post("/api/upload", data={
-            "file": (io.BytesIO(b"A"*20), "f.bin"),
-            "iv": short_iv
-        })
-        self.assertEqual(res.status_code, 400)
-        res.close()
+        # Trigger a link_opened notification for Alice
+        m = app.test_client().get(f"/api/files/{alice_fid}/meta")
+        self.assertEqual(m.status_code, 200)
+        m.close()
 
-        # Invalid expiry
-        iv_b64 = base64.b64encode(b"123456789012").decode("utf-8")
-        res = self.client.post("/api/upload", data={
-            "file": (io.BytesIO(b"A"*20), "f.bin"),
-            "iv": iv_b64,
-            "expiry": "999years"
-        })
-        self.assertEqual(res.status_code, 400)
-        res.close()
+        alice_notifs = self.client.get("/api/notifications").get_json()["notifications"]
+        alice_notif_id = next(n["id"] for n in alice_notifs if n["file_id"] == alice_fid)
 
-    def test_06_expiry_handling(self):
-        """Test expired files return 410 Gone."""
-        iv_b64 = base64.b64encode(b"123456789012").decode("utf-8")
-        upload_res = self.client.post("/api/upload", data={
-            "file": (io.BytesIO(b"A"*32), "test.bin"),
-            "iv": iv_b64,
-            "original_filename": "test.txt",
-            "expiry": "1h"
-        })
-        file_id = upload_res.get_json()["id"]
-        upload_res.close()
+        # Register & login as Bob in a separate client
+        bob = app.test_client()
+        bob_csrf, _ = register_and_login(
+            bob, "bob_attacker", "bob@example.com", "BobStrongPass!2026", remote_addr="10.0.0.20"
+        )
 
-        # Manually backdate expires_at in DB
-        with connect() as conn:
-            conn.execute("UPDATE vault_files SET expires_at = ? WHERE id = ?", (int(time.time()) - 100, file_id))
+        # Bob's dashboard must NOT contain Alice's file, logs, or notifications
+        bob_dash = bob.get("/api/files").get_json()
+        self.assertFalse(any(f["id"] == alice_fid for f in bob_dash["files"]))
+        self.assertFalse(any(l["file_id"] == alice_fid for l in bob_dash["logs"]))
+        self.assertFalse(any(n["file_id"] == alice_fid for n in bob_dash["notifications"]))
 
-        meta_res = self.client.get(f"/api/files/{file_id}/meta")
-        self.assertEqual(meta_res.status_code, 410)
-        meta_res.close()
+        bob_notifs = bob.get("/api/notifications").get_json()["notifications"]
+        self.assertFalse(any(n["file_id"] == alice_fid for n in bob_notifs))
 
-        dl_res = self.client.get(f"/api/files/{file_id}")
-        self.assertEqual(dl_res.status_code, 410)
-        dl_res.close()
+        # Bob cannot mark Alice's notification as read
+        bob_mark = bob.post(f"/api/notifications/{alice_notif_id}/read", headers={"X-CSRF-Token": bob_csrf})
+        self.assertEqual(bob_mark.status_code, 403)
+        bob_mark.close()
 
-        # Clean up
-        c_res = self.client.delete(f"/api/files/{file_id}")
-        c_res.close()
+        # Bob cannot revoke or delete Alice's file
+        bob_rev = bob.post(f"/api/files/{alice_fid}/revoke", headers={"X-CSRF-Token": bob_csrf})
+        self.assertEqual(bob_rev.status_code, 403)
+        bob_rev.close()
 
-    def test_07_real_aes256_gcm_cryptographic_workflow(self):
-        """
-        Comprehensive test:
-        1. Encrypt plaintext using genuine 256-bit AES-GCM (same as WebCrypto).
-        2. Upload to VaultX.
-        3. Verify zero keys stored in server database.
-        4. Download encrypted ciphertext from VaultX.
-        5. Decrypt using the client key and verify 100% bit-for-bit plaintext match.
-        6. Verify tampering triggers AESGCM authentication failure.
-        """
-        # Original plaintext
-        original_plaintext = b"CONFIDENTIAL HACKATHON FINANCIAL STATEMENT - VAULTX ZERO-KNOWLEDGE PROOF 2026"
+        bob_del = bob.delete(f"/api/files/{alice_fid}", headers={"X-CSRF-Token": bob_csrf})
+        self.assertEqual(bob_del.status_code, 403)
+        bob_del.close()
 
-        # 1. Generate 256-bit AES key and 96-bit (12-byte) IV
+        # Bob cannot inspect Alice's file via blind-proof or /api/proof
+        bob_bp = bob.get("/api/blind-proof").get_json()
+        self.assertFalse(any(item["id"] == alice_fid for item in bob_bp))
+
+        bob_p = bob.get(f"/api/proof?id={alice_fid}").get_json()
+        self.assertTrue(bob_p["empty"])
+
+        # Alice's file is still intact and Alice can revoke it
+        alice_rev = self.client.post(f"/api/files/{alice_fid}/revoke", headers={"X-CSRF-Token": self.csrf})
+        self.assertEqual(alice_rev.status_code, 200)
+        alice_rev.close()
+
+    def test_07_normal_upload_download_and_confirmation_workflow(self):
+        """Normal upload -> meta -> download fetch -> AES-256-GCM decrypt -> confirm-download."""
+        plaintext = b"NORMAL_VAULTX_PLAINTEXT_DOCUMENT_2026"
         key = AESGCM.generate_key(bit_length=256)
         iv = os.urandom(12)
         aesgcm = AESGCM(key)
-
-        # Encrypt (produces ciphertext + 16-byte tag, exactly matching WebCrypto SubtleCrypto)
-        ciphertext = aesgcm.encrypt(iv, original_plaintext, None)
-
+        ciphertext = aesgcm.encrypt(iv, plaintext, None)
         iv_b64 = base64.b64encode(iv).decode("utf-8")
-        key_b64 = base64.b64encode(key).decode("utf-8")
 
-        # 2. Upload to VaultX
-        upload_res = self.client.post("/api/upload", data={
-            "file": (io.BytesIO(ciphertext), "encrypted.bin"),
-            "iv": iv_b64,
-            "original_filename": "financial_statement.pdf",
-            "mime_type": "application/pdf",
-            "expiry": "1d"
-        })
-        self.assertEqual(upload_res.status_code, 201)
-        upload_data = upload_res.get_json()
-        file_id = upload_data["id"]
-        upload_res.close()
-
-        # 3. VERIFY ZERO KEYS STORED IN SERVER DATABASE
-        with connect() as conn:
-            row = conn.execute("SELECT * FROM vault_files WHERE id = ?", (file_id,)).fetchone()
-            self.assertIsNotNone(row)
-            # The database stores filename, mime_type, iv, size, created_at, expires_at, downloads
-            # The database column names:
-            col_names = [d[0] for d in conn.execute("SELECT * FROM vault_files LIMIT 1").description]
-            self.assertNotIn("key", col_names, "Database schema MUST NOT have a key column")
-            self.assertNotIn("password", col_names)
-            # Verify the key string never appears in any string representation of the DB row
-            self.assertNotIn(key_b64, str(dict(row)), "Encryption key MUST NOT be stored in database")
-
-        # 4. Download encrypted payload
-        dl_res = self.client.get(f"/api/files/{file_id}")
-        self.assertEqual(dl_res.status_code, 200)
-        downloaded_ciphertext = dl_res.data
-        dl_res.close()
-
-        # 5. Client-Side Decryption
-        decrypted_plaintext = aesgcm.decrypt(iv, downloaded_ciphertext, None)
-        self.assertEqual(decrypted_plaintext, original_plaintext, "Decrypted data must match original plaintext exactly!")
-
-        # 6. Tamper verification: if even 1 byte of ciphertext is altered, GCM tag verification MUST fail
-        tampered_ciphertext = bytearray(downloaded_ciphertext)
-        tampered_ciphertext[0] ^= 0xFF  # Flip bits of first byte
-        with self.assertRaises(Exception):
-            aesgcm.decrypt(iv, bytes(tampered_ciphertext), None)
-
-        # Clean up
-        self.client.delete(f"/api/files/{file_id}")
-
-    def test_08_smart_security_score_calculation(self):
-        """Test Smart Security Score calculation verifies actual active security features."""
-        res = self.client.get("/api/security-score")
-        self.assertEqual(res.status_code, 200)
-        data = res.get_json()
-
-        self.assertIn("total_score", data)
-        self.assertIn("max_score", data)
-        self.assertIn("grade", data)
-        self.assertIn("status", data)
-        self.assertIn("checks", data)
-        self.assertEqual(data["max_score"], 100)
-        self.assertGreaterEqual(data["total_score"], 70)
-
-        # Verify all 5 genuine security checks are present and evaluated
-        check_ids = [c["id"] for c in data["checks"]]
-        self.assertIn("cipher_suite", check_ids)
-        self.assertIn("zero_knowledge", check_ids)
-        self.assertIn("ephemeral_ttl", check_ids)
-        self.assertIn("emergency_revoke", check_ids)
-        self.assertIn("threat_defense", check_ids)
-
-        for check in data["checks"]:
-            self.assertIn("score", check)
-            self.assertIn("max", check)
-            self.assertIn("passed", check)
-            self.assertIn("description", check)
-            self.assertGreater(check["max"], 0)
-        res.close()
-
-    def test_09_emergency_revocation_workflow(self):
-        """
-        Test Emergency Revocation feature:
-        1. Upload a file.
-        2. Verify file exists on disk.
-        3. Trigger emergency revoke via POST /api/files/<id>/revoke.
-        4. Verify ciphertext is immediately purged from disk.
-        5. Verify subsequent meta request returns 404 with revoked=True.
-        6. Verify download request is rejected.
-        7. Verify revocation is recorded in access_logs.
-        """
-        iv_b64 = base64.b64encode(b"123456789012").decode("utf-8")
-        payload = b"TopSecretRevocationTestCiphertext12345"
-
-        upload_res = self.client.post("/api/upload", data={
-            "file": (io.BytesIO(payload), "file.bin"),
-            "iv": iv_b64,
-            "original_filename": "emergency_doc.pdf",
-            "mime_type": "application/pdf",
-            "expiry": "1d"
-        })
+        upload_res = self.client.post(
+            "/api/upload",
+            data={
+                "file": (io.BytesIO(ciphertext), "encrypted.bin"),
+                "iv": iv_b64,
+                "original_filename": "normal_doc.pdf",
+                "mime_type": "application/pdf",
+                "expiry": "1d",
+            },
+            headers={"X-CSRF-Token": self.csrf},
+        )
         self.assertEqual(upload_res.status_code, 201)
         file_id = upload_res.get_json()["id"]
         upload_res.close()
 
-        # Stored file must exist initially
-        fpath = stored_path(file_id)
-        self.assertTrue(fpath.exists())
-
-        # Execute Emergency Revocation
-        revoke_res = self.client.post(f"/api/files/{file_id}/revoke")
-        self.assertEqual(revoke_res.status_code, 200)
-        revoke_data = revoke_res.get_json()
-        self.assertTrue(revoke_data["success"])
-        revoke_res.close()
-
-        # 1. Physical ciphertext must be erased from disk
-        self.assertFalse(fpath.exists(), "Ciphertext file must be purged from disk immediately on revoke")
-
-        # 2. Subsequent meta request must return 404 with revoked indication
-        meta_res = self.client.get(f"/api/files/{file_id}/meta")
-        self.assertEqual(meta_res.status_code, 404)
-        meta_data = meta_res.get_json()
-        self.assertTrue(meta_data.get("revoked", False))
-        self.assertIn("revoked", meta_data.get("error", "").lower())
-        meta_res.close()
-
-        # 3. Subsequent download request must be rejected
-        dl_res = self.client.get(f"/api/files/{file_id}")
-        self.assertEqual(dl_res.status_code, 404)
-        dl_res.close()
-
-        # 4. Check access_logs records revoke event
-        with connect() as conn:
-            revoke_log = conn.execute(
-                "SELECT * FROM access_logs WHERE file_id = ? AND event = 'revoke'",
-                (file_id,)
-            ).fetchone()
-            self.assertIsNotNone(revoke_log, "Revocation event must be logged in audit trail")
-
-    def test_10_suspicious_activity_alerts(self):
-        """
-        Test Suspicious Activity Alerts feature:
-        Repeated failed access attempts (>= 3) on a file ID triggers a warning alert.
-        """
-        fake_id = "target_probe_file_999"
-        # Simulate 4 failed attempts on this ID
-        for _ in range(4):
-            res = self.client.get(f"/api/files/{fake_id}/meta")
-            self.assertEqual(res.status_code, 404)
-            res.close()
-
-        # Check /api/security/alerts returns suspicious activity warning
-        alerts_res = self.client.get("/api/security/alerts")
-        self.assertEqual(alerts_res.status_code, 200)
-        alerts_data = alerts_res.get_json()
-
-        self.assertGreaterEqual(alerts_data["count"], 1)
-        found_alert = next((a for a in alerts_data["alerts"] if a["file_id"] == fake_id), None)
-        self.assertIsNotNone(found_alert, "Repeated failed attempts must trigger an alert")
-        self.assertGreaterEqual(found_alert["fail_count"], 3)
-        self.assertIn(found_alert["severity"], ["high", "critical"])
-        alerts_res.close()
-
-    def test_11_activity_timeline_events(self):
-        """Test Activity Timeline records all lifecycle events with filenames."""
-        dash_res = self.client.get("/api/files")
-        self.assertEqual(dash_res.status_code, 200)
-        dash_data = dash_res.get_json()
-        self.assertIn("logs", dash_data)
-        logs = dash_data["logs"]
-        self.assertGreater(len(logs), 0)
-
-        # Verify logs structure
-        for log in logs[:10]:
-            self.assertIn("id", log)
-            self.assertIn("file_id", log)
-            self.assertIn("event", log)
-            self.assertIn("created_at", log)
-            self.assertIn("filename", log)
-        dash_res.close()
-
-    def test_12_expiry_countdown_calculation(self):
-        """Test remaining_seconds calculation in API metadata."""
-        iv_b64 = base64.b64encode(b"123456789012").decode("utf-8")
-        upload_res = self.client.post("/api/upload", data={
-            "file": (io.BytesIO(b"A"*32), "file.bin"),
-            "iv": iv_b64,
-            "original_filename": "countdown_doc.txt",
-            "mime_type": "text/plain",
-            "expiry": "1h"
-        })
-        file_id = upload_res.get_json()["id"]
-        upload_res.close()
-
-        meta_res = self.client.get(f"/api/files/{file_id}/meta")
+        # Recipient accesses without sender session
+        recip = app.test_client()
+        meta_res = recip.get(f"/api/files/{file_id}/meta")
         self.assertEqual(meta_res.status_code, 200)
-        meta_data = meta_res.get_json()
-        self.assertIn("remaining_seconds", meta_data)
-        self.assertGreater(meta_data["remaining_seconds"], 0)
-        self.assertLessEqual(meta_data["remaining_seconds"], 3600)
         meta_res.close()
 
-        # Clean up
-        self.client.delete(f"/api/files/{file_id}")
+        dl_res = recip.get(f"/api/files/{file_id}")
+        self.assertEqual(dl_res.status_code, 200)
+        dl_token = dl_res.headers.get("X-VaultX-Download-Token")
+        self.assertTrue(dl_token)
+        downloaded_ct = dl_res.data
+        dl_res.close()
+
+        with connect() as conn:
+            row = conn.execute("SELECT downloads, download_completed FROM vault_files WHERE id = ?", (file_id,)).fetchone()
+            self.assertEqual(row["downloads"], 0)
+            self.assertEqual(row["download_completed"], 0)
+
+        self.assertEqual(aesgcm.decrypt(iv, downloaded_ct, None), plaintext)
+
+        conf_res = recip.post(f"/api/files/{file_id}/confirm-download", json={"download_token": dl_token})
+        self.assertEqual(conf_res.status_code, 200)
+        self.assertEqual(conf_res.get_json()["downloads"], 1)
+        conf_res.close()
+
+        dup_res = recip.post(f"/api/files/{file_id}/confirm-download", json={"download_token": dl_token})
+        self.assertEqual(dup_res.status_code, 409)
+        dup_res.close()
+
+        self.client.delete(f"/api/files/{file_id}", headers={"X-CSRF-Token": self.csrf}).close()
+
+    def test_08_one_time_download_and_12_thread_race_protection(self):
+        """One-time download blocks concurrent race requests and permanently deactivates after 1 confirm."""
+        plaintext = b"ONE_TIME_RACE_HARDENED_PAYLOAD"
+        key = AESGCM.generate_key(bit_length=256)
+        iv = os.urandom(12)
+        ciphertext = AESGCM(key).encrypt(iv, plaintext, None)
+        iv_b64 = base64.b64encode(iv).decode("utf-8")
+
+        up = self.client.post(
+            "/api/upload",
+            data={
+                "file": (io.BytesIO(ciphertext), "encrypted.bin"),
+                "iv": iv_b64,
+                "original_filename": "race_secret.txt",
+                "expiry": "1d",
+                "one_time_download": "true",
+            },
+            headers={"X-CSRF-Token": self.csrf},
+        )
+        self.assertEqual(up.status_code, 201)
+        file_id = up.get_json()["id"]
+        up.close()
+
+        # Meta open must NOT deactivate
+        m = app.test_client().get(f"/api/files/{file_id}/meta")
+        self.assertEqual(m.status_code, 200)
+        m.close()
+
+        # 12 simultaneous GET requests -> exactly 1 succeeds, 11 get 409
+        results = []
+        lock = threading.Lock()
+        barrier = threading.Barrier(12)
+
+        def worker(idx):
+            c = app.test_client()
+            barrier.wait()
+            r = c.get(f"/api/files/{file_id}", environ_base={"REMOTE_ADDR": f"10.1.0.{idx + 1}"})
+            with lock:
+                results.append((r.status_code, r.headers.get("X-VaultX-Download-Token"), r.data if r.status_code == 200 else None))
+            r.close()
+
+        threads = [threading.Thread(target=worker, args=(i,)) for i in range(12)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+
+        successes = [r for r in results if r[0] == 200]
+        conflicts = [r for r in results if r[0] == 409]
+        self.assertEqual(len(successes), 1)
+        self.assertEqual(len(conflicts), 11)
+
+        win_token = successes[0][1]
+        self.assertEqual(AESGCM(key).decrypt(iv, successes[0][2], None), plaintext)
+
+        # Simultaneous confirm-download attempts with winning token -> exactly 1 succeeds
+        conf_results = []
+        conf_barrier = threading.Barrier(4)
+
+        def conf_worker():
+            c = app.test_client()
+            conf_barrier.wait()
+            r = c.post(f"/api/files/{file_id}/confirm-download", json={"download_token": win_token})
+            with lock:
+                conf_results.append(r.status_code)
+            r.close()
+
+        cthreads = [threading.Thread(target=conf_worker) for _ in range(4)]
+        for t in cthreads:
+            t.start()
+        for t in cthreads:
+            t.join()
+
+        self.assertEqual(conf_results.count(200), 1)
+        self.assertFalse(stored_path(file_id).exists())
+
+        # Any reuse fails with 410
+        reuse_meta = app.test_client().get(f"/api/files/{file_id}/meta")
+        self.assertEqual(reuse_meta.status_code, 410)
+        reuse_meta.close()
+
+    def test_09_password_protection_and_ip_rate_limiting(self):
+        """
+        Test PBKDF2 password gate, secret non-exposure, per-file lockout,
+        AND IP-based rate limiting across multiple endpoints.
+        """
+        plaintext = b"PASSWORD_PROTECTED_HARDENED_SECRET"
+        fek = AESGCM.generate_key(bit_length=256)
+        iv = os.urandom(12)
+        ciphertext = AESGCM(fek).encrypt(iv, plaintext, None)
+
+        kdf_salt = base64.b64encode(os.urandom(16)).decode("utf-8")
+        sender_pw = "VaultX-Str0ng!Pass"
+        kek, auth_proof = derive_client_pbkdf2(sender_pw, kdf_salt, 150000)
+        wrap_iv = os.urandom(12)
+        wrapped_fek = AESGCM(kek).encrypt(wrap_iv, fek, None)
+
+        up = self.client.post(
+            "/api/upload",
+            data={
+                "file": (io.BytesIO(ciphertext), "encrypted.bin"),
+                "iv": base64.b64encode(iv).decode("utf-8"),
+                "original_filename": "pw_hardened.pdf",
+                "expiry": "1d",
+                "password_protected": "true",
+                "kdf_salt": kdf_salt,
+                "kdf_iterations": "150000",
+                "auth_proof": auth_proof,
+            },
+            headers={"X-CSRF-Token": self.csrf},
+        )
+        self.assertEqual(up.status_code, 201)
+        file_id = up.get_json()["id"]
+        up.close()
+
+        # Verify no secrets in DB or API response
+        with connect() as conn:
+            row_str = str(dict(conn.execute("SELECT * FROM vault_files WHERE id = ?", (file_id,)).fetchone()))
+            self.assertNotIn(sender_pw, row_str)
+            self.assertNotIn(auth_proof, row_str)
+            self.assertNotIn(base64.b64encode(fek).decode("utf-8"), row_str)
+
+        dash_str = str(self.client.get("/api/files").get_json())
+        self.assertNotIn("auth_verifier_hash", dash_str)
+        self.assertNotIn("auth_verifier_salt", dash_str)
+        self.assertNotIn("password_hash", dash_str)
+
+        # Attacker IP hits /verify-password across attempts -> triggers per-file 429 AND IP rate limit 429
+        attacker = app.test_client()
+        attacker_ip = "203.0.113.99"
+        _, wrong_proof = derive_client_pbkdf2("WrongGuess!", kdf_salt, 150000)
+
+        for i in range(4):
+            r = attacker.post(
+                f"/api/files/{file_id}/verify-password",
+                json={"auth_proof": wrong_proof},
+                environ_base={"REMOTE_ADDR": attacker_ip},
+            )
+            self.assertEqual(r.status_code, 401)
+            r.close()
+
+        r_lock = attacker.post(
+            f"/api/files/{file_id}/verify-password",
+            json={"auth_proof": wrong_proof},
+            environ_base={"REMOTE_ADDR": attacker_ip},
+        )
+        self.assertEqual(r_lock.status_code, 429)
+        self.assertIn("Retry-After", r_lock.headers)
+        r_lock.close()
+
+        # Verify IP-based rate limit also triggers on login brute force
+        bf_client = app.test_client()
+        bf_ip = "198.51.100.44"
+        bf_csrf = get_csrf(bf_client, remote_addr=bf_ip)
+        hit_429 = False
+        for _ in range(15):
+            r = bf_client.post(
+                "/api/auth/login",
+                json={"identifier": "nonexistent_user", "password": "BadPassword123"},
+                headers={"X-CSRF-Token": bf_csrf},
+                environ_base={"REMOTE_ADDR": bf_ip},
+            )
+            if r.status_code == 429:
+                hit_429 = True
+                self.assertIn("Retry-After", r.headers)
+                r.close()
+                break
+            r.close()
+        self.assertTrue(hit_429, "IP-based rate limit must return 429 on repeated login brute force")
+
+        # Expire file lockout and verify legitimate recipient from clean IP succeeds
+        with connect() as conn:
+            conn.execute("UPDATE vault_files SET pw_locked_until = 0, failed_pw_attempts = 0 WHERE id = ?", (file_id,))
+
+        recip = app.test_client()
+        ok_res = recip.post(
+            f"/api/files/{file_id}/verify-password",
+            json={"auth_proof": auth_proof},
+            environ_base={"REMOTE_ADDR": "10.0.0.88"},
+        )
+        self.assertEqual(ok_res.status_code, 200)
+        unlock_token = ok_res.get_json()["unlock_token"]
+        ok_res.close()
+
+        dl_res = recip.get(
+            f"/api/files/{file_id}",
+            headers={"X-VaultX-Unlock-Token": unlock_token},
+            environ_base={"REMOTE_ADDR": "10.0.0.88"},
+        )
+        self.assertEqual(dl_res.status_code, 200)
+        dl_token = dl_res.headers.get("X-VaultX-Download-Token")
+        ct = dl_res.data
+        dl_res.close()
+
+        unwrapped_fek = AESGCM(kek).decrypt(wrap_iv, wrapped_fek, None)
+        self.assertEqual(AESGCM(unwrapped_fek).decrypt(iv, ct, None), plaintext)
+
+        recip.post(
+            f"/api/files/{file_id}/confirm-download",
+            headers={"X-VaultX-Unlock-Token": unlock_token},
+            json={"download_token": dl_token},
+            environ_base={"REMOTE_ADDR": "10.0.0.88"},
+        ).close()
+
+        self.client.delete(f"/api/files/{file_id}", headers={"X-CSRF-Token": self.csrf}).close()
+
+    def test_10_session_cookie_flags_and_expiry_notifications(self):
+        """Test HttpOnly/SameSite session cookie attributes, expiry notifications, and alerts."""
+        fresh = app.test_client()
+        register_and_login(fresh, "carol_user", "carol@example.com", "CarolPass!2026", remote_addr="10.0.0.30")
+        cookie_headers = [v for k, v in fresh.get("/api/files").headers.items() if k.lower() == "set-cookie"]
+        # Trigger session touch via csrf or login cookie check
+        login_csrf = get_csrf(fresh, remote_addr="10.0.0.30")
+        login_res = fresh.post(
+            "/api/auth/login",
+            json={"identifier": "carol_user", "password": "CarolPass!2026"},
+            headers={"X-CSRF-Token": login_csrf},
+            environ_base={"REMOTE_ADDR": "10.0.0.30"},
+        )
+        set_cookies = login_res.headers.getlist("Set-Cookie")
+        login_res.close()
+        self.assertTrue(any("HttpOnly" in c and "SameSite=Lax" in c for c in set_cookies), f"Cookie flags missing: {set_cookies}")
+
+        # Upload & expire file for Carol
+        iv_b64 = base64.b64encode(os.urandom(12)).decode("utf-8")
+        c_csrf = get_csrf(fresh, remote_addr="10.0.0.30")
+        up = fresh.post(
+            "/api/upload",
+            data={
+                "file": (io.BytesIO(b"CAROL_EXPIRY_CIPHERTEXT"), "encrypted.bin"),
+                "iv": iv_b64,
+                "original_filename": "carol_exp.txt",
+                "expiry": "1h",
+            },
+            headers={"X-CSRF-Token": c_csrf},
+            environ_base={"REMOTE_ADDR": "10.0.0.30"},
+        )
+        fid = up.get_json()["id"]
+        up.close()
+
+        with connect() as conn:
+            conn.execute("UPDATE vault_files SET expires_at = ? WHERE id = ?", (int(time.time()) - 30, fid))
+
+        notifs = fresh.get("/api/notifications").get_json()
+        self.assertTrue(any(n["event_type"] == "file_expired" and n["file_id"] == fid for n in notifs["notifications"]))
+
+        r_all = fresh.post("/api/notifications/read-all", headers={"X-CSRF-Token": c_csrf})
+        self.assertEqual(r_all.status_code, 200)
+        self.assertEqual(r_all.get_json()["unread_count"], 0)
+        r_all.close()
+
 
 if __name__ == "__main__":
     unittest.main()

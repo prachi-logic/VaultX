@@ -2,5 +2,8 @@
 __pycache__/
 uploads/
 *.db
+*.db-wal
+*.db-shm
 *.pyc
 .env
+.vaultx_secret

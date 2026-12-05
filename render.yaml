@@ -1,0 +1,23 @@
+services:
+  - type: web
+    name: vaultx-secure-sharing
+    runtime: python
+    plan: starter
+    buildCommand: pip install -r requirements.txt
+    startCommand: gunicorn --workers 1 --threads 8 --bind 0.0.0.0:$PORT app:app
+    healthCheckPath: /api/health
+    disk:
+      name: vaultx-persistent-data
+      mountPath: /var/data
+      sizeGB: 5
+    envVars:
+      - key: SECRET_KEY
+        generateValue: true
+      - key: VAULTX_DATA_DIR
+        value: /var/data
+      - key: VAULTX_HTTPS
+        value: "1"
+      - key: VAULTX_TRUST_PROXY
+        value: "1"
+      - key: FLASK_DEBUG
+        value: "0"

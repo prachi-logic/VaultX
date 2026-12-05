@@ -117,6 +117,18 @@
     </div>
 
     <div class="panel-card upload-studio upload-home-box">
+        {% if not current_user %}
+        <div class="auth-required-callout">
+            <div>
+                <strong>🔐 Sender Sign-In Required to Upload</strong>
+                <p class="text-muted">Sign in or create an account so your encrypted files, one-time links, and security notifications are isolated to your private dashboard.</p>
+            </div>
+            <div class="auth-callout-actions">
+                <a href="{{ url_for('login_page', next='/upload') }}" class="primary-btn btn-sm">Sign In ↗</a>
+                <a href="{{ url_for('register_page') }}" class="secondary-btn btn-sm">Register</a>
+            </div>
+        </div>
+        {% endif %}
         <!-- Drag & Drop Upload Zone -->
         <label for="fileInput" class="upload-dropzone" id="dropZone">
             <div class="upload-icon-pulse">
@@ -174,6 +186,55 @@
             </div>
         </div>
 
+        <!-- Advanced Sharing Security Controls -->
+        <div class="form-group security-options-group">
+            <label class="form-label">
+                <span class="label-title">🛡️ Link Security Controls:</span>
+                <span class="label-hint">Zero-knowledge access restrictions enforced on backend &amp; cryptography</span>
+            </label>
+
+            <div class="security-toggles-grid">
+                <label class="security-toggle-card" for="oneTimeToggle">
+                    <div class="toggle-info">
+                        <div class="toggle-title-row">
+                            <span class="toggle-icon">⚡</span>
+                            <strong>One-Time Download</strong>
+                        </div>
+                        <p class="toggle-desc">Automatically deactivate link &amp; purge ciphertext after 1 successful decryption and download.</p>
+                    </div>
+                    <div class="switch-control">
+                        <input type="checkbox" id="oneTimeToggle" class="switch-input">
+                        <span class="switch-slider"></span>
+                    </div>
+                </label>
+
+                <label class="security-toggle-card" for="passwordToggle">
+                    <div class="toggle-info">
+                        <div class="toggle-title-row">
+                            <span class="toggle-icon">🔑</span>
+                            <strong>Protect with Password</strong>
+                        </div>
+                        <p class="toggle-desc">Wrap AES key locally with PBKDF2-SHA256 &amp; enforce server-side lockout against guessing.</p>
+                    </div>
+                    <div class="switch-control">
+                        <input type="checkbox" id="passwordToggle" class="switch-input">
+                        <span class="switch-slider"></span>
+                    </div>
+                </label>
+            </div>
+
+            <div class="password-config-box" id="passwordConfigBox" style="display: none;">
+                <label for="sharePasswordInput" class="password-input-label">Create Access Password</label>
+                <div class="password-input-wrap">
+                    <input type="password" id="sharePasswordInput" class="vault-input" placeholder="Enter strong password (min 4 chars)..." autocomplete="new-password">
+                    <button type="button" class="btn-toggle-pw" id="toggleSharePasswordBtn" title="Show/Hide Password">👁️</button>
+                </div>
+                <p id="passwordStrengthHint" class="password-hint text-muted">
+                    Enter at least 4 characters. PBKDF2-HMAC-SHA256 (150,000 iterations) wraps your AES key locally.
+                </p>
+            </div>
+        </div>
+
         <!-- Action Button -->
         <div class="action-container">
             <button type="button" class="primary-btn btn-block btn-lg" id="uploadBtn" disabled>
@@ -211,6 +272,7 @@
                     <span>ZERO-KNOWLEDGE ENCRYPTED &amp; UPLOADED</span>
                 </div>
                 <h3 class="result-title">Your Secure Sharing Link is Ready</h3>
+                <div id="resultSecurityBadges" class="result-security-badges"></div>
                 <p class="result-subtitle">
                     The 256-bit decryption key is isolated in the URL fragment after the <code>#</code>.
                     The server never sees this key.

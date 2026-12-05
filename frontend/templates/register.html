@@ -1,0 +1,112 @@
+{% extends "base.html" %}
+
+{% block title %}Create Account | VaultX Zero-Knowledge Secure File Sharing{% endblock %}
+
+{% block content %}
+<div class="page-container">
+    <div class="panel-card auth-card">
+        <div class="panel-header text-center">
+            <span class="tag tag-success">🛡️ PRIVATE SENDER ACCOUNT</span>
+            <div class="pw-shield-orb">🔐</div>
+            <h1 class="panel-title">Create VaultX Account</h1>
+            <p class="panel-subtitle">
+                Register an isolated sender account so only you can view your vault dashboard, receive live access notifications, and revoke links.
+            </p>
+        </div>
+
+        <form id="registerForm" class="auth-form" method="POST" action="/api/auth/register">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+
+            <div class="auth-field">
+                <label for="regUsername" class="password-input-label">Username</label>
+                <input type="text" id="regUsername" name="username" class="vault-input" placeholder="3-32 chars (letters, numbers, _ or -)" autocomplete="username" required>
+            </div>
+
+            <div class="auth-field">
+                <label for="regEmail" class="password-input-label">Email Address</label>
+                <input type="email" id="regEmail" name="email" class="vault-input" placeholder="you@example.com" autocomplete="email" required>
+            </div>
+
+            <div class="auth-field">
+                <label for="regPassword" class="password-input-label">Password (Min 8 Characters)</label>
+                <div class="password-input-wrap">
+                    <input type="password" id="regPassword" name="password" class="vault-input" placeholder="Create strong account password" autocomplete="new-password" minlength="8" required>
+                    <button type="button" class="btn-toggle-pw" id="toggleRegPw" title="Show/Hide Password">👁️</button>
+                </div>
+            </div>
+
+            <div id="registerError" class="status-message error" style="display: none;" role="alert"></div>
+
+            <button type="submit" id="registerSubmitBtn" class="primary-btn btn-block btn-lg">
+                <span>⚡ Create Account &amp; Open Dashboard</span>
+            </button>
+        </form>
+
+        <div class="auth-footer-links">
+            <span>Already have an account?</span>
+            <a href="{{ url_for('login_page') }}" class="auth-link">Sign In ↗</a>
+        </div>
+    </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+document.addEventListener("DOMContentLoaded", function () {
+    const form = document.getElementById("registerForm");
+    const usernameEl = document.getElementById("regUsername");
+    const emailEl = document.getElementById("regEmail");
+    const pwEl = document.getElementById("regPassword");
+    const toggleBtn = document.getElementById("toggleRegPw");
+    const errEl = document.getElementById("registerError");
+    const submitBtn = document.getElementById("registerSubmitBtn");
+    const csrfToken = document.querySelector('meta[name="csrf-token"]')?.getAttribute("content") || "";
+
+    if (toggleBtn && pwEl) {
+        toggleBtn.addEventListener("click", () => {
+            const hidden = pwEl.type === "password";
+            pwEl.type = hidden ? "text" : "password";
+            toggleBtn.textContent = hidden ? "🙈" : "👁️";
+        });
+    }
+
+    if (form) {
+        form.addEventListener("submit", async function (e) {
+            e.preventDefault();
+            errEl.style.display = "none";
+            submitBtn.disabled = true;
+            submitBtn.innerHTML = "<span>Creating Account...</span>";
+
+            try {
+                const res = await fetch("/api/auth/register", {
+                    method: "POST",
+                    headers: {
+                        "Content-Type": "application/json",
+                        "X-CSRF-Token": csrfToken
+                    },
+                    body: JSON.stringify({
+                        username: usernameEl.value.trim(),
+                        email: emailEl.value.trim(),
+                        password: pwEl.value
+                    })
+                });
+                const data = await res.json();
+                if (!res.ok) {
+                    errEl.textContent = data.error || "Registration failed.";
+                    errEl.style.display = "block";
+                    submitBtn.disabled = false;
+                    submitBtn.innerHTML = "<span>⚡ Create Account &amp; Open Dashboard</span>";
+                    return;
+                }
+                window.location.href = "/dashboard";
+            } catch (err) {
+                errEl.textContent = "Unable to connect to VaultX registration service.";
+                errEl.style.display = "block";
+                submitBtn.disabled = false;
+                submitBtn.innerHTML = "<span>⚡ Create Account &amp; Open Dashboard</span>";
+            }
+        });
+    }
+});
+</script>
+{% endblock %}

@@ -1,0 +1,108 @@
+{% extends "base.html" %}
+
+{% block title %}Sign In | VaultX Zero-Knowledge Secure File Sharing{% endblock %}
+
+{% block content %}
+<div class="page-container">
+    <div class="panel-card auth-card">
+        <div class="panel-header text-center">
+            <span class="tag">🔐 SENDER AUTHENTICATION</span>
+            <div class="pw-shield-orb">🛡️</div>
+            <h1 class="panel-title">Sign In to VaultX</h1>
+            <p class="panel-subtitle">
+                Access your private encrypted vault, live security notifications, and sharing controls.
+                Your files and alerts are isolated strictly to your account.
+            </p>
+        </div>
+
+        <form id="loginForm" class="auth-form" method="POST" action="/api/auth/login">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <input type="hidden" id="nextUrlInput" value="{{ next_url|default('/dashboard') }}">
+
+            <div class="auth-field">
+                <label for="loginIdentifier" class="password-input-label">Username or Email</label>
+                <input type="text" id="loginIdentifier" name="identifier" class="vault-input" placeholder="Enter username or email" autocomplete="username" required>
+            </div>
+
+            <div class="auth-field">
+                <label for="loginPassword" class="password-input-label">Account Password</label>
+                <div class="password-input-wrap">
+                    <input type="password" id="loginPassword" name="password" class="vault-input" placeholder="Enter your password" autocomplete="current-password" required>
+                    <button type="button" class="btn-toggle-pw" id="toggleLoginPw" title="Show/Hide Password">👁️</button>
+                </div>
+            </div>
+
+            <div id="loginError" class="status-message error" style="display: none;" role="alert"></div>
+
+            <button type="submit" id="loginSubmitBtn" class="primary-btn btn-block btn-lg">
+                <span>🔓 Sign In to Vault</span>
+            </button>
+        </form>
+
+        <div class="auth-footer-links">
+            <span>New to VaultX?</span>
+            <a href="{{ url_for('register_page') }}" class="auth-link">Create a Sender Account ↗</a>
+        </div>
+    </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+document.addEventListener("DOMContentLoaded", function () {
+    const form = document.getElementById("loginForm");
+    const identifierEl = document.getElementById("loginIdentifier");
+    const pwEl = document.getElementById("loginPassword");
+    const toggleBtn = document.getElementById("toggleLoginPw");
+    const errEl = document.getElementById("loginError");
+    const submitBtn = document.getElementById("loginSubmitBtn");
+    const nextUrl = document.getElementById("nextUrlInput")?.value || "/dashboard";
+    const csrfToken = document.querySelector('meta[name="csrf-token"]')?.getAttribute("content") || "";
+
+    if (toggleBtn && pwEl) {
+        toggleBtn.addEventListener("click", () => {
+            const hidden = pwEl.type === "password";
+            pwEl.type = hidden ? "text" : "password";
+            toggleBtn.textContent = hidden ? "🙈" : "👁️";
+        });
+    }
+
+    if (form) {
+        form.addEventListener("submit", async function (e) {
+            e.preventDefault();
+            errEl.style.display = "none";
+            submitBtn.disabled = true;
+            submitBtn.innerHTML = "<span>Authenticating...</span>";
+
+            try {
+                const res = await fetch("/api/auth/login", {
+                    method: "POST",
+                    headers: {
+                        "Content-Type": "application/json",
+                        "X-CSRF-Token": csrfToken
+                    },
+                    body: JSON.stringify({
+                        identifier: identifierEl.value.trim(),
+                        password: pwEl.value
+                    })
+                });
+                const data = await res.json();
+                if (!res.ok) {
+                    errEl.textContent = data.error || "Sign in failed.";
+                    errEl.style.display = "block";
+                    submitBtn.disabled = false;
+                    submitBtn.innerHTML = "<span>🔓 Sign In to Vault</span>";
+                    return;
+                }
+                window.location.href = nextUrl.startsWith("/") && !nextUrl.startsWith("//") ? nextUrl : "/dashboard";
+            } catch (err) {
+                errEl.textContent = "Unable to connect to VaultX authentication service.";
+                errEl.style.display = "block";
+                submitBtn.disabled = false;
+                submitBtn.innerHTML = "<span>🔓 Sign In to Vault</span>";
+            }
+        });
+    }
+});
+</script>
+{% endblock %}

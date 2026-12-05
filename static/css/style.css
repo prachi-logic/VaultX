@@ -3414,3 +3414,641 @@ code {
     }
 }
 
+
+
+/* ==========================================================================
+   VAULTX ADVANCED SECURITY FEATURES (ONE-TIME, PASSWORD GATE, NOTIFICATIONS)
+   Dark Navy, Purple & Cyan Cybersecurity Theme
+   ========================================================================== */
+
+/* --- Upload Studio Security Toggles & Password Box --- */
+.security-options-group {
+    margin-top: 20px;
+}
+
+.security-toggles-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 14px;
+    margin-top: 10px;
+}
+
+.security-toggle-card {
+    background: rgba(10, 15, 29, 0.78);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-md);
+    padding: 14px 16px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 14px;
+    cursor: pointer;
+    transition: all 0.22s ease;
+}
+
+.security-toggle-card:hover {
+    border-color: var(--border-purple);
+    background: rgba(18, 27, 50, 0.9);
+}
+
+.security-toggle-card:has(.switch-input:checked) {
+    border-color: var(--cyan-primary);
+    background: linear-gradient(135deg, rgba(139, 92, 246, 0.14), rgba(6, 182, 212, 0.12));
+    box-shadow: 0 0 22px rgba(6, 182, 212, 0.16);
+}
+
+.toggle-title-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 14px;
+    color: var(--text-primary);
+    margin-bottom: 4px;
+}
+
+.toggle-desc {
+    font-size: 12px;
+    color: var(--text-secondary);
+    line-height: 1.4;
+}
+
+.switch-control {
+    position: relative;
+    width: 46px;
+    height: 26px;
+    flex-shrink: 0;
+}
+
+.switch-input {
+    opacity: 0;
+    width: 0;
+    height: 0;
+    position: absolute;
+}
+
+.switch-slider {
+    position: absolute;
+    inset: 0;
+    background: rgba(100, 116, 139, 0.35);
+    border: 1px solid var(--border-medium);
+    border-radius: 999px;
+    transition: all 0.25s ease;
+}
+
+.switch-slider::before {
+    content: "";
+    position: absolute;
+    width: 18px;
+    height: 18px;
+    left: 3px;
+    top: 3px;
+    border-radius: 50%;
+    background: #ffffff;
+    transition: transform 0.25s ease;
+}
+
+.switch-input:checked + .switch-slider {
+    background: linear-gradient(135deg, var(--purple-primary), var(--cyan-primary));
+    border-color: var(--cyan-light);
+    box-shadow: 0 0 12px var(--cyan-glow);
+}
+
+.switch-input:checked + .switch-slider::before {
+    transform: translateX(20px);
+}
+
+.password-config-box {
+    margin-top: 14px;
+    background: rgba(8, 13, 26, 0.9);
+    border: 1px solid var(--border-purple);
+    border-radius: var(--radius-md);
+    padding: 16px;
+}
+
+.password-input-label {
+    display: block;
+    font-size: 12px;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.6px;
+    color: var(--cyan-light);
+    margin-bottom: 8px;
+}
+
+.password-input-wrap {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.vault-input {
+    flex: 1;
+    width: 100%;
+    background: var(--bg-input);
+    border: 1px solid var(--border-medium);
+    border-radius: var(--radius-sm);
+    padding: 11px 14px;
+    font-size: 14px;
+    color: var(--text-primary);
+    outline: none;
+    transition: border-color 0.2s ease, box-shadow 0.2s ease;
+}
+
+.vault-input:focus {
+    border-color: var(--cyan-primary);
+    box-shadow: 0 0 0 3px rgba(6, 182, 212, 0.18);
+}
+
+.btn-toggle-pw {
+    background: var(--bg-card);
+    border: 1px solid var(--border-medium);
+    border-radius: var(--radius-sm);
+    padding: 10px 13px;
+    cursor: pointer;
+    font-size: 15px;
+    transition: all 0.2s ease;
+}
+
+.btn-toggle-pw:hover {
+    border-color: var(--purple-primary);
+    background: var(--bg-card-hover);
+}
+
+.password-hint {
+    font-size: 12px;
+    margin-top: 8px;
+}
+
+.text-amber { color: var(--amber); }
+.text-danger { color: var(--danger); }
+
+.result-security-badges,
+.download-policy-badges {
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+    margin: 10px 0 8px;
+}
+
+/* --- Security Policy Badges --- */
+.badge-onetime {
+    background: rgba(6, 182, 212, 0.18);
+    color: var(--cyan-light);
+    border: 1px solid rgba(6, 182, 212, 0.45);
+}
+
+.badge-password {
+    background: rgba(139, 92, 246, 0.2);
+    color: var(--purple-light);
+    border: 1px solid rgba(139, 92, 246, 0.5);
+}
+
+.badge-onetime-done {
+    background: rgba(16, 185, 129, 0.2);
+    color: #34d399;
+    border: 1px solid rgba(16, 185, 129, 0.5);
+}
+
+.badge-revoked {
+    background: rgba(239, 68, 68, 0.2);
+    color: #f87171;
+    border: 1px solid rgba(239, 68, 68, 0.5);
+}
+
+/* --- Download Password Gate & Deactivated Banner --- */
+.password-gate-card {
+    max-width: 560px;
+    margin: 0 auto;
+    padding: 10px 6px;
+}
+
+.tag-password {
+    background: rgba(139, 92, 246, 0.2);
+    color: var(--purple-light);
+    border: 1px solid var(--border-purple);
+}
+
+.pw-shield-orb {
+    width: 68px;
+    height: 68px;
+    margin: 16px auto 12px;
+    border-radius: 50%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 30px;
+    background: radial-gradient(circle, rgba(139, 92, 246, 0.3), rgba(6, 182, 212, 0.12));
+    border: 1px solid var(--border-purple);
+    box-shadow: 0 0 28px var(--purple-glow);
+}
+
+.pw-expiry-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    margin-top: 12px;
+    padding: 6px 14px;
+    border-radius: 999px;
+    background: rgba(14, 21, 38, 0.85);
+    border: 1px solid var(--border-cyan);
+    font-size: 12px;
+    color: var(--text-secondary);
+}
+
+.password-unlock-form {
+    margin-top: 22px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    text-align: left;
+}
+
+.deactivated-banner {
+    background: linear-gradient(135deg, rgba(16, 185, 129, 0.16), rgba(6, 182, 212, 0.14));
+    border: 1px solid rgba(16, 185, 129, 0.5);
+    border-radius: var(--radius-md);
+    padding: 16px 20px;
+    margin-bottom: 20px;
+    display: flex;
+    align-items: flex-start;
+    gap: 14px;
+    box-shadow: 0 0 24px rgba(16, 185, 129, 0.15);
+}
+
+.deactivated-banner-icon {
+    font-size: 26px;
+    line-height: 1;
+}
+
+.deactivated-banner h3 {
+    color: #34d399;
+    font-size: 16px;
+    margin-bottom: 4px;
+}
+
+.deactivated-banner p {
+    font-size: 13px;
+    color: var(--text-secondary);
+}
+
+/* --- Dashboard 6-Card KPI Grid --- */
+.stats-grid-6 {
+    display: grid;
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+    gap: 16px;
+    margin-bottom: 28px;
+}
+
+.stat-icon-danger {
+    background: rgba(239, 68, 68, 0.16);
+    color: #f87171;
+    border: 1px solid rgba(239, 68, 68, 0.35);
+}
+
+.stat-icon-amber {
+    background: rgba(245, 158, 11, 0.16);
+    color: #fbbf24;
+    border: 1px solid rgba(245, 158, 11, 0.35);
+}
+
+.stat-card-clickable {
+    cursor: pointer;
+}
+
+.stat-card-clickable:hover {
+    border-color: var(--cyan-primary);
+    box-shadow: 0 0 25px rgba(6, 182, 212, 0.22);
+}
+
+.storage-pill {
+    font-size: 12px;
+}
+
+/* --- Notification Bell & Live Panel --- */
+.notif-bell-wrap {
+    position: relative;
+}
+
+.notif-bell-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    padding: 10px 16px;
+    border-radius: var(--radius-md);
+    background: rgba(18, 27, 50, 0.9);
+    border: 1px solid var(--border-purple);
+    color: var(--text-primary);
+    font-size: 14px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: all 0.22s ease;
+}
+
+.notif-bell-btn:hover {
+    border-color: var(--cyan-light);
+    box-shadow: 0 0 20px rgba(6, 182, 212, 0.25);
+}
+
+.notif-bell-btn.has-unread {
+    border-color: var(--cyan-primary);
+    background: linear-gradient(135deg, rgba(139, 92, 246, 0.22), rgba(6, 182, 212, 0.2));
+}
+
+.notif-unread-badge {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 22px;
+    height: 22px;
+    padding: 0 6px;
+    border-radius: 999px;
+    background: linear-gradient(135deg, #ef4444, #f59e0b);
+    color: #ffffff;
+    font-size: 11px;
+    font-weight: 800;
+    font-family: var(--font-mono);
+    box-shadow: 0 0 12px rgba(239, 68, 68, 0.55);
+}
+
+.notif-panel {
+    background: linear-gradient(180deg, rgba(14, 21, 38, 0.98), rgba(10, 15, 29, 0.98));
+    border: 1px solid var(--border-cyan);
+    border-radius: var(--radius-lg);
+    padding: 20px 24px;
+    margin-bottom: 28px;
+    box-shadow: 0 14px 40px rgba(0, 0, 0, 0.55), 0 0 32px rgba(6, 182, 212, 0.16);
+}
+
+.notif-panel-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 14px;
+    flex-wrap: wrap;
+    margin-bottom: 8px;
+}
+
+.notif-panel-title-wrap {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+}
+
+.notif-panel-title-wrap h3 {
+    font-size: 17px;
+    font-weight: 700;
+}
+
+.notif-panel-actions {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+}
+
+.badge-cyan {
+    background: rgba(6, 182, 212, 0.18);
+    color: var(--cyan-light);
+    border: 1px solid rgba(6, 182, 212, 0.45);
+}
+
+.live-poll-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--cyan-light);
+    background: rgba(6, 182, 212, 0.1);
+    border: 1px solid rgba(6, 182, 212, 0.3);
+    padding: 3px 10px;
+    border-radius: 999px;
+}
+
+.notif-browser-note {
+    font-size: 12px;
+    margin-bottom: 14px;
+}
+
+.notif-list {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    max-height: 360px;
+    overflow-y: auto;
+    padding-right: 4px;
+}
+
+.notif-item {
+    background: rgba(18, 27, 50, 0.72);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-md);
+    padding: 12px 16px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 14px;
+    transition: all 0.2s ease;
+}
+
+.notif-item.notif-unread {
+    border-left: 3px solid var(--cyan-light);
+    background: rgba(24, 35, 63, 0.95);
+    box-shadow: 0 0 18px rgba(6, 182, 212, 0.1);
+}
+
+.notif-item.notif-unread.severity-danger {
+    border-left-color: var(--danger);
+}
+
+.notif-item.notif-unread.severity-warning {
+    border-left-color: var(--amber);
+}
+
+.notif-item.notif-unread.severity-success {
+    border-left-color: var(--safe);
+}
+
+.notif-item.notif-read {
+    opacity: 0.72;
+}
+
+.notif-item-top {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+    margin-bottom: 4px;
+}
+
+.notif-filename {
+    font-size: 13px;
+    color: #ffffff;
+}
+
+.notif-status-pill {
+    font-size: 11px;
+    font-family: var(--font-mono);
+    padding: 2px 8px;
+    border-radius: 999px;
+    background: rgba(139, 92, 246, 0.16);
+    border: 1px solid rgba(139, 92, 246, 0.35);
+    color: var(--purple-light);
+}
+
+.notif-new-dot {
+    color: var(--cyan-light);
+    font-size: 10px;
+}
+
+.notif-item-msg {
+    font-size: 12px;
+    color: var(--text-secondary);
+    margin-bottom: 4px;
+}
+
+.notif-item-meta {
+    font-size: 11px;
+    color: var(--text-muted);
+}
+
+.read-label {
+    font-size: 11px;
+}
+
+.btn-notif-granted {
+    border-color: var(--safe);
+    color: var(--safe);
+}
+
+/* --- File Card Inline Security Pills --- */
+.file-name-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+}
+
+.mini-sec-pill {
+    font-size: 10px;
+    font-weight: 700;
+    padding: 2px 7px;
+    border-radius: 6px;
+    letter-spacing: 0.3px;
+}
+
+.pill-onetime {
+    background: rgba(6, 182, 212, 0.18);
+    color: var(--cyan-light);
+    border: 1px solid rgba(6, 182, 212, 0.4);
+}
+
+.pill-password {
+    background: rgba(139, 92, 246, 0.2);
+    color: var(--purple-light);
+    border: 1px solid rgba(139, 92, 246, 0.4);
+}
+
+@media (max-width: 1280px) {
+    .stats-grid-6 {
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
+}
+
+@media (max-width: 768px) {
+    .security-toggles-grid {
+        grid-template-columns: 1fr;
+    }
+    .stats-grid-6 {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+    .notif-item {
+        flex-direction: column;
+        align-items: flex-start;
+    }
+}
+
+
+/* --- Authentication Pages & Navbar User Controls --- */
+.nav-user-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 6px 12px;
+    border-radius: 999px;
+    background: rgba(139, 92, 246, 0.16);
+    border: 1px solid var(--border-purple);
+    color: var(--purple-light);
+    font-size: 12px;
+    font-weight: 600;
+}
+
+.nav-logout-form {
+    display: inline-flex;
+    margin: 0;
+}
+
+.auth-card {
+    max-width: 480px;
+    margin: 20px auto;
+}
+
+.auth-form {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+    margin-top: 20px;
+}
+
+.auth-field {
+    display: flex;
+    flex-direction: column;
+}
+
+.auth-footer-links {
+    margin-top: 22px;
+    padding-top: 16px;
+    border-top: 1px solid var(--border-subtle);
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    gap: 8px;
+    font-size: 13px;
+    color: var(--text-secondary);
+}
+
+.auth-link {
+    color: var(--cyan-light);
+    font-weight: 600;
+}
+
+.auth-link:hover {
+    text-decoration: underline;
+}
+
+.auth-required-callout {
+    background: linear-gradient(135deg, rgba(139, 92, 246, 0.14), rgba(6, 182, 212, 0.12));
+    border: 1px solid var(--border-purple);
+    border-radius: var(--radius-md);
+    padding: 16px 20px;
+    margin-bottom: 20px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 16px;
+    flex-wrap: wrap;
+}
+
+.auth-required-callout p {
+    font-size: 12px;
+    margin-top: 4px;
+}
+
+.auth-callout-actions {
+    display: flex;
+    gap: 10px;
+    align-items: center;
+}

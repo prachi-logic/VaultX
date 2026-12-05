@@ -16,10 +16,10 @@
             <p class="text-muted">Fetching file envelope and validating local cryptographic token.</p>
         </div>
 
-        <!-- Error State Card (Expired / Not Found / Missing Key) -->
+        <!-- Error / Deactivated State Card -->
         <div id="errorCard" class="text-center state-card" style="display: none;">
-            <div class="state-icon error-icon">⚠️</div>
-            <h2 class="state-title">Unable to Decrypt File</h2>
+            <div id="errorIcon" class="state-icon error-icon">⚠️</div>
+            <h2 id="errorTitle" class="state-title">Unable to Decrypt File</h2>
             <p id="errorMessage" class="state-description text-muted">
                 The file you are looking for has either expired, been revoked, or the decryption key is missing from the link.
             </p>
@@ -33,15 +33,62 @@
             </div>
         </div>
 
+        <!-- Password Verification Card -->
+        <div id="passwordCard" class="state-card password-gate-card" style="display: none;">
+            <div class="panel-header text-center">
+                <span class="tag tag-password">🔑 ZERO-KNOWLEDGE PASSWORD GATE</span>
+                <div class="pw-shield-orb">🔐</div>
+                <h1 class="panel-title">Password Required</h1>
+                <p class="panel-subtitle">
+                    This shared file is protected with <strong>PBKDF2-HMAC-SHA256</strong> key wrapping.
+                    Enter the sender's password to derive the local decryption key and unlock ciphertext access.
+                </p>
+                <div id="pwExpiryPill" class="pw-expiry-pill"></div>
+            </div>
+
+            <form id="passwordUnlockForm" class="password-unlock-form">
+                <label for="unlockPasswordInput" class="password-input-label">Access Password</label>
+                <div class="password-input-wrap">
+                    <input type="password" id="unlockPasswordInput" class="vault-input" placeholder="Enter sharing password..." autocomplete="current-password" required>
+                    <button type="button" class="btn-toggle-pw" id="toggleUnlockPasswordBtn" title="Show/Hide Password">👁️</button>
+                </div>
+
+                <div id="passwordError" class="status-message error" style="display: none;" role="alert"></div>
+
+                <button type="submit" class="primary-btn btn-block btn-lg" id="verifyPasswordBtn">
+                    <span>🔓 Verify Password &amp; Unlock</span>
+                </button>
+            </form>
+
+            <div class="security-callout" style="margin-top: 1.5rem;">
+                <div class="callout-icon">🛡️</div>
+                <div class="callout-text">
+                    <strong>Zero-Knowledge Guarantee:</strong>
+                    Your plaintext password never leaves your browser. PBKDF2 derives an authentication proof for the backend and a local wrapping key to unlock the <code>#hash</code> AES key in RAM.
+                </div>
+            </div>
+        </div>
+
         <!-- Valid File Details & Decrypt Actions -->
         <div id="fileCard" style="display: none;">
 
             <div class="panel-header text-center">
-                <span class="tag tag-success">🔐 ZERO-KNOWLEDGE ENCRYPTED</span>
-                <h1 class="panel-title">Secure File Ready</h1>
+                <div class="download-policy-badges" id="downloadPolicyBadges">
+                    <span class="tag tag-success">🔐 ZERO-KNOWLEDGE ENCRYPTED</span>
+                </div>
+                <h1 class="panel-title" id="fileCardTitle">Secure File Ready</h1>
                 <p class="panel-subtitle">
                     This file is encrypted with <strong>AES-256-GCM</strong>. Decryption occurs strictly inside your browser memory.
                 </p>
+            </div>
+
+            <!-- One-Time Download Completion Banner (Shown immediately after confirmation) -->
+            <div id="deactivatedBanner" class="deactivated-banner" style="display: none;">
+                <div class="deactivated-banner-icon">✅</div>
+                <div>
+                    <h3>Download Completed — Link Deactivated</h3>
+                    <p id="deactivatedBannerDetail">This one-time file was decrypted and downloaded. The sharing link has been permanently deactivated and server ciphertext purged.</p>
+                </div>
             </div>
 
             <!-- LIVE LINK EXPIRY COUNTDOWN WIDGET -->

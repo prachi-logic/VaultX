@@ -5,6 +5,8 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <meta name="description" content="VaultX - Premium Zero-Knowledge Encrypted Secure File Sharing Platform">
     <meta name="theme-color" content="#060913">
+    <meta name="csrf-token" content="{{ csrf_token() }}">
+    <meta name="vaultx-user-id" content="{{ current_user.id if current_user else '' }}">
 
     <title>{% block title %}VaultX | Zero-Knowledge Secure File Sharing{% endblock %}</title>
 
@@ -48,10 +50,23 @@
             </div>
 
             <div class="nav-actions">
-                <a href="{{ url_for('upload_page') }}" class="nav-button">
-                    <span>⚡ Encrypt & Share</span>
-                    <span class="nav-button-arrow">↗</span>
-                </a>
+                {% if current_user %}
+                    <span class="nav-user-pill" title="Signed in sender">👤 {{ current_user.username }}</span>
+                    <a href="{{ url_for('upload_page') }}" class="nav-button">
+                        <span>⚡ Encrypt & Share</span>
+                        <span class="nav-button-arrow">↗</span>
+                    </a>
+                    <form method="POST" action="{{ url_for('logout_page') }}" class="nav-logout-form">
+                        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                        <button type="submit" class="btn-ghost-sm nav-logout-btn">Sign Out</button>
+                    </form>
+                {% else %}
+                    <a href="{{ url_for('login_page') }}" class="btn-ghost-sm">Sign In</a>
+                    <a href="{{ url_for('register_page') }}" class="nav-button">
+                        <span>🔐 Get Started</span>
+                        <span class="nav-button-arrow">↗</span>
+                    </a>
+                {% endif %}
                 <button type="button" class="mobile-menu-toggle" id="mobileMenuBtn" aria-label="Toggle Navigation Menu">
                     <span class="bar"></span>
                     <span class="bar"></span>
@@ -68,9 +83,20 @@
                 <a href="{{ url_for('dashboard_page') }}" class="mobile-nav-link">📊 Vault Dashboard</a>
                 <a href="{{ url_for('proof_page') }}" class="mobile-nav-link">🛡️ Server Blind Proof</a>
                 <a href="/#how-it-works" class="mobile-nav-link">🔐 Cryptography Architecture</a>
-                <a href="{{ url_for('upload_page') }}" class="primary-btn btn-block" style="margin-top: 15px;">
-                    Encrypt & Upload File ↗
-                </a>
+                {% if current_user %}
+                    <a href="{{ url_for('upload_page') }}" class="primary-btn btn-block" style="margin-top: 15px;">
+                        Encrypt & Upload File ↗
+                    </a>
+                    <form method="POST" action="{{ url_for('logout_page') }}" style="margin-top: 10px;">
+                        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                        <button type="submit" class="secondary-btn btn-block">Sign Out ({{ current_user.username }})</button>
+                    </form>
+                {% else %}
+                    <a href="{{ url_for('login_page') }}" class="mobile-nav-link">🔓 Sign In</a>
+                    <a href="{{ url_for('register_page') }}" class="primary-btn btn-block" style="margin-top: 15px;">
+                        Create Account ↗
+                    </a>
+                {% endif %}
             </div>
         </div>
     </header>
